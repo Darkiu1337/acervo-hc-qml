@@ -639,6 +639,26 @@ private slots:
         QVERIFY(db.upsertDownloadedImage(imgRow));
         QCOMPARE(db.countDownloadedImages(1), 1);
     }
+
+    void testXlecxSingleQuotedInlineGalleryAndNumericPrefixes() {
+        // Real xlecx.one #content-1 shape: single-quoted src/data-src + numeric prefixes
+        const QString html = QStringLiteral(
+            "<html><body><h1>Mavis&#039; Vacation</h1>"
+            "<div id=\"content-1\"><div class=\"imagegall23\">"
+            "<img alt='' src='https://xlecx.one/uploads/posts/2024-02/01_page.webp' data-description='Mavis&#039; Vacation | 1-02-2024, 22:15 | comics'>"
+            "<img alt='' data-src='https://xlecx.one/uploads/posts/2024-02/02_page.webp'>"
+            "<img alt='' data-src='https://xlecx.one/uploads/posts/2024-02/03_page.webp'>"
+            "</div></div>"
+            "<script type=\"application/ld+json\">{\"image\":\"https://xlecx.one/uploads/posts/2024-02/1706814496_01_page.webp\"}</script>"
+            "</body></html>");
+        const auto detail = XlecxParser::parseDetail(html, QStringLiteral("https://xlecx.one/41697-mavis-vacation.html"), 41697);
+        QVERIFY(detail.has_value());
+        QCOMPARE(detail->gallery.pageCount, 3);
+        QCOMPARE(detail->thumbnails.size(), 3);
+        QCOMPARE(detail->thumbnails[0].fullUrl, QStringLiteral("https://xlecx.one/uploads/posts/2024-02/01_page.webp"));
+        QCOMPARE(detail->thumbnails[1].fullUrl, QStringLiteral("https://xlecx.one/uploads/posts/2024-02/02_page.webp"));
+        QCOMPARE(detail->thumbnails[2].fullUrl, QStringLiteral("https://xlecx.one/uploads/posts/2024-02/03_page.webp"));
+    }
 };
 
 QTEST_GUILESS_MAIN(AcervoTests)

@@ -499,9 +499,12 @@ Rectangle {
                     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.borderSubtle }
                     Text { text: "MINIATURAS (" + Detail.thumbnails.length + " / " + (d.pageCount || Detail.thumbnails.length) + ")"; color: Theme.muted; font.family: Theme.fontMono; font.pixelSize: 10; font.letterSpacing: 1.0 }
 
-                    GridLayout {
+                    Grid {
+                        id: thumbGrid
                         Layout.fillWidth: true
-                        columns: Math.max(3, Math.floor(contentCol.width / 108))
+                        readonly property int colCount: Math.max(3, Math.floor(contentCol.width / 108))
+                        readonly property real cellWidth: Math.max(80, Math.floor((contentCol.width - (colCount - 1) * 7) / colCount))
+                        columns: colCount
                         columnSpacing: 7
                         rowSpacing: 7
 
@@ -509,8 +512,8 @@ Rectangle {
                             model: Detail.thumbnails
                             delegate: Rectangle {
                                 readonly property bool isCur: modelData.pageIndex === Detail.readProgress && Detail.readProgress > 0
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: 142
+                                width: thumbGrid.cellWidth
+                                height: 142
                                 radius: Theme.rSm
                                 color: Theme.bgDeep
                                 border.width: isCur ? 2 : 1

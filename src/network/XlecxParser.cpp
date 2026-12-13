@@ -177,60 +177,84 @@ std::optional<GalleryDetail> XlecxParser::parseDetail(const QString& html, const
         d.gallery.title = EHParser::stripTags(m.captured(1));
     }
 
-    // Extract images (3-tier fallback)
+    // Extract images (3-tier fallback matching Flutter's XlecxParser)
     QList<QPair<QString, QString>> images; // (fullUrl, thumbUrl)
-    QSet<QString> seenNames;
+    QSet<QString> seenPages;
+    QSet<QString> seenJsonLdNames;
     static const QRegularExpression tsPrefixRe(QStringLiteral(R"(^\d+_)"));
 
-    auto addImage = [&](const QString& fullRaw, const QString& thumbRaw) {
+    auto normalizeThumb = [](const QString& raw, const QString& fallback) {
+        QString t = EHParser::unescapeHtml(raw.trimmed());
+        if (t.isEmpty()) return fallback;
+        if (t.startsWith(QLatin1Char('/'))) t = QStringLiteral("https://xlecx.one") + t;
+        if (t.startsWith(QStringLiteral("http://"))) t.replace(0, 7, QStringLiteral("https://"));
+        return t;
+    };
+
+    auto addImage = [&](const QString& fullRaw, const QString& thumbRaw, bool dedupByLogicalName) {
         const QString full = upgradeXlecxUrl(fullRaw);
         if (full.isEmpty() || !full.contains(QStringLiteral("/uploads/posts/"))) return;
-        QString fname = full.mid(full.lastIndexOf(QLatin1Char('/')) + 1);
-        fname.remove(tsPrefixRe);
-        if (seenNames.contains(fname)) return;
-        seenNames.insert(fname);
-        const QString thumb = thumbRaw.isEmpty() ? full : (thumbRaw.startsWith(QLatin1Char('/')) ? QStringLiteral("https://xlecx.one") + thumbRaw : thumbRaw);
-        images.append({full, thumb});
+        if (dedupByLogicalName) {
+            QString fname = full.mid(full.lastIndexOf(QLatin1Char('/')) + 1).toLower();
+            fname.remove(tsPrefixRe);
+            if (seenJsonLdNames.contains(fname)) return;
+            seenJsonLdNames.insert(fname);
+        }
+        if (seenPages.contains(full)) return;
+        seenPages.insert(full);
+        images.append({full, normalizeThumb(thumbRaw, full)});
+    };
+
+    // Support both double-quoted and single-quoted HTML attributes
+    static const QRegularExpression anchorImgRe(
+        QStringLiteral(R"re(<a\s+[^>]*href\s*=\s*(["'])((?:https?://(?:www\.)?xlecx\.one)?/uploads/posts/[^"']+)\1[^>]*>\s*<img([^>]*)>)re"),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression dataSrcRe(
+        QStringLiteral(R"re(\bdata-src\s*=\s*(["'])([^"']+)\1)re"),
+        QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression srcRe(
+        QStringLiteral(R"re((?<![-\w])src\s*=\s*(["'])([^"']+)\1)re"),
+        QRegularExpression::CaseInsensitiveOption);
+
+    auto extractImgAttrUrl = [&](const QString& attrs) -> QString {
+        if (const auto dm = dataSrcRe.match(attrs); dm.hasMatch()) return dm.captured(2);
+        if (const auto sm = srcRe.match(attrs); sm.hasMatch()) return sm.captured(2);
+        return {};
     };
 
     // Tier 1: Gallery anchors <a href="https://xlecx.one/uploads/posts/..."> <img ...>
-    static const QRegularExpression anchorImgRe(
-        QStringLiteral(R"re(<a\s+[^>]*href="(https?://(?:www\.)?xlecx\.one/uploads/posts/[^"]+)"[^>]*>\s*<img([^>]*)>)re"),
-        QRegularExpression::CaseInsensitiveOption);
-    static const QRegularExpression dataSrcRe(QStringLiteral(R"re(data-src="([^"]+)")re"));
-    static const QRegularExpression srcRe(QStringLiteral(R"re(\bsrc="([^"]+)")re"));
-
     auto ait = anchorImgRe.globalMatch(html);
     while (ait.hasNext()) {
         const auto m = ait.next();
-        const QString full = m.captured(1);
-        const QString attrs = m.captured(2);
-        QString thumb;
-        if (const auto dm = dataSrcRe.match(attrs); dm.hasMatch()) thumb = dm.captured(1);
-        else if (const auto sm = srcRe.match(attrs); sm.hasMatch()) thumb = sm.captured(1);
-        addImage(full, thumb);
+        const QString full = m.captured(2);
+        const QString thumb = extractImgAttrUrl(m.captured(3));
+        addImage(full, thumb, false);
     }
 
-    // Tier 2: Inline images in #content-1 / #content-2
+    // Tier 2: Inline images in #content-1 / #content-2 (often single-quoted src/data-src)
     if (images.isEmpty()) {
-        for (const QString& id : {QStringLiteral("id=\"content-1\""), QStringLiteral("id=\"content-2\"")}) {
+        static const QRegularExpression inlineImgRe(QStringLiteral(R"(<img([^>]*)>)"),
+                                                    QRegularExpression::CaseInsensitiveOption);
+        for (const QString& id : {QStringLiteral("id=\"content-1\""), QStringLiteral("id='content-1'"),
+                                  QStringLiteral("id=\"content-2\""), QStringLiteral("id='content-2'")}) {
             const int start = html.indexOf(id);
             if (start < 0) continue;
-            const int end = html.indexOf(QStringLiteral("</div>"), start);
-            const QString seg = html.mid(start, (end > start ? end : html.size()) - start);
-            static const QRegularExpression inlineImgRe(QStringLiteral(R"(<img([^>]*)>)"));
+            const int contentStart = html.indexOf(QLatin1Char('>'), start);
+            if (contentStart < 0) continue;
+            const int end = html.indexOf(QStringLiteral("</div>"), contentStart + 1);
+            const QString seg = html.mid(contentStart + 1, (end > contentStart ? end : html.size()) - (contentStart + 1));
             auto iit = inlineImgRe.globalMatch(seg);
             while (iit.hasNext()) {
-                const QString attrs = iit.next().captured(1);
-                QString u;
-                if (const auto dm = dataSrcRe.match(attrs); dm.hasMatch()) u = dm.captured(1);
-                else if (const auto sm = srcRe.match(attrs); sm.hasMatch()) u = sm.captured(1);
-                if (u.contains(QStringLiteral("/uploads/posts/"))) addImage(u, u);
+                const QString u = extractImgAttrUrl(iit.next().captured(1));
+                if (u.contains(QStringLiteral("/uploads/posts/"))) {
+                    addImage(u, u, false);
+                }
             }
+            if (!images.isEmpty()) break;
         }
     }
 
-    // Tier 3: JSON-LD fallback
+    // Tier 3: JSON-LD fallback (only here dedup timestamp-prefixed duplicate cover uploads)
     if (images.isEmpty()) {
         static const QRegularExpression ldRe(QStringLiteral(R"(<script type="application/ld\+json">([\s\S]*?)</script>)"));
         auto lit = ldRe.globalMatch(html);
@@ -239,10 +263,10 @@ std::optional<GalleryDetail> XlecxParser::parseDetail(const QString& html, const
                 const auto o = v.toObject();
                 if (o.contains(QStringLiteral("image"))) {
                     const auto iv = o.value(QStringLiteral("image"));
-                    if (iv.isString()) addImage(iv.toString(), iv.toString());
+                    if (iv.isString()) addImage(iv.toString(), iv.toString(), true);
                     else if (iv.isArray()) {
                         for (const auto& item : iv.toArray()) {
-                            if (item.isString()) addImage(item.toString(), item.toString());
+                            if (item.isString()) addImage(item.toString(), item.toString(), true);
                         }
                     }
                 }
