@@ -31,6 +31,29 @@ Rectangle {
         else gridView.contentY = 0
     }
 
+    function checkLoadMore() {
+        if (root.loading || root.itemCount <= 0 || root.errorText.length > 0) return
+        if (root.isList) {
+            if (listView.contentHeight > 0 && (listView.contentY + listView.height) >= (listView.contentHeight - 500)) {
+                root.loadMore()
+            }
+        } else {
+            if (gridView.contentHeight > 0 && (gridView.contentY + gridView.height) >= (gridView.contentHeight - gridView.cellHeight * 2.2)) {
+                root.loadMore()
+            }
+        }
+    }
+
+    onLoadingChanged: {
+        if (!root.loading) loadMoreDebounce.restart()
+    }
+
+    Timer {
+        id: loadMoreDebounce
+        interval: 120
+        onTriggered: root.checkLoadMore()
+    }
+
     // Responsive Poster GridView
     GridView {
         id: gridView
@@ -76,6 +99,8 @@ Rectangle {
             }
             if (root.fromWatched) watchedDebounce.restart()
         }
+        onContentHeightChanged: loadMoreDebounce.restart()
+        onHeightChanged: loadMoreDebounce.restart()
     }
 
     // Dense ListView
@@ -111,6 +136,8 @@ Rectangle {
             }
             if (root.fromWatched) watchedDebounce.restart()
         }
+        onContentHeightChanged: loadMoreDebounce.restart()
+        onHeightChanged: loadMoreDebounce.restart()
     }
 
     Timer {

@@ -38,6 +38,7 @@ public:
         QMutex mutex;
         AsyncImageResponse* owner = nullptr;
         bool cancelled = false;
+        bool finished = false;
         QImage image;
         QString error;
     };
@@ -85,6 +86,7 @@ public:
 
         if (!cache || netUrl.isEmpty()) {
             m_state->error = QStringLiteral("URL de imagem inválida");
+            m_state->finished = true;
             QMetaObject::invokeMethod(this, &AsyncImageResponse::finished, Qt::QueuedConnection);
             return;
         }
@@ -133,12 +135,25 @@ public:
     ~AsyncImageResponse() override {
         QMutexLocker lock(&m_state->mutex);
         m_state->cancelled = true;
+        m_state->finished = true;
         m_state->owner = nullptr;
     }
 
     void cancel() override {
-        QMutexLocker lock(&m_state->mutex);
-        m_state->cancelled = true;
+        // Qt Quick requires finished() to still be emitted after cancel(), otherwise
+        // QQuickPixmapReader leaks the pending job slot and eventually stalls all image loading.
+        bool shouldEmit = false;
+        {
+            QMutexLocker lock(&m_state->mutex);
+            m_state->cancelled = true;
+            if (!m_state->finished && m_state->owner == this) {
+                m_state->finished = true;
+                shouldEmit = true;
+            }
+        }
+        if (shouldEmit) {
+            emit finished();
+        }
     }
 
     QQuickTextureFactory* textureFactory() const override {
@@ -154,7 +169,8 @@ public:
 private:
     static void completeShared(const std::shared_ptr<SharedState>& state, QImage img, const QString& err) {
         QMutexLocker lock(&state->mutex);
-        if (state->cancelled || !state->owner) return;
+        if (state->cancelled || state->finished || !state->owner) return;
+        state->finished = true;
         state->image = std::move(img);
         state->error = err;
         AsyncImageResponse* target = state->owner;

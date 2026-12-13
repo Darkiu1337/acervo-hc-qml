@@ -16,6 +16,8 @@
 #include "network/GoogleSyncClient.h"
 #include "network/NHentaiClient.h"
 #include "network/XlecxParser.h"
+#include "reader/AcervoImageProvider.h"
+#include "reader/ImageCacheManager.h"
 #include "services/AlreadyReadService.h"
 #include "services/BlockRuleService.h"
 #include "services/DownloadService.h"
@@ -658,6 +660,20 @@ private slots:
         QCOMPARE(detail->thumbnails[0].fullUrl, QStringLiteral("https://xlecx.one/uploads/posts/2024-02/01_page.webp"));
         QCOMPARE(detail->thumbnails[1].fullUrl, QStringLiteral("https://xlecx.one/uploads/posts/2024-02/02_page.webp"));
         QCOMPARE(detail->thumbnails[2].fullUrl, QStringLiteral("https://xlecx.one/uploads/posts/2024-02/03_page.webp"));
+    }
+
+    void testAsyncImageResponseCancelEmitsFinishedOnce() {
+        ImageCacheManager cache(nullptr);
+        AcervoImageProvider provider(&cache);
+        QQuickImageResponse* resp = provider.requestImageResponse(
+            QStringLiteral("net?url=https%3A%2F%2Fexample.com%2F1.jpg&src=eh"), QSize(200, 300));
+        QVERIFY(resp != nullptr);
+        int finishedCount = 0;
+        QObject::connect(resp, &QQuickImageResponse::finished, [&finishedCount]() { ++finishedCount; });
+        resp->cancel();
+        resp->cancel(); // second cancel must be a no-op
+        QCOMPARE(finishedCount, 1);
+        delete resp;
     }
 };
 
