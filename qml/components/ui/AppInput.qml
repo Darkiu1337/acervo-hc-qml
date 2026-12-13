@@ -15,6 +15,7 @@ Rectangle {
 
     function forceInputFocus() { input.forceActiveFocus() }
     function selectAll() { input.selectAll() }
+    function moveCursorToEnd() { input.cursorPosition = input.text.length }
 
     implicitWidth: 240
     implicitHeight: compact ? 30 : 34

@@ -40,21 +40,122 @@ void TagTranslationService::translateTags(QList<GalleryTag>& tags) const {
 
 QVariantList TagTranslationService::autocomplete(const QString& query, int limit) const {
     QVariantList out;
-    if (!m_db || query.trimmed().size() < 2) return out;
+    if (query.isEmpty() || query.endsWith(QLatin1Char(' '))) return out;
 
-    // Extract last token (supporting - and ~ prefixes)
-    QString token = query.trimmed();
-    const int lastSpace = token.lastIndexOf(QLatin1Char(' '));
-    if (lastSpace >= 0) token = token.mid(lastSpace + 1);
+    struct EhNamespaceDef {
+        const char* ns;
+        const char* alias;
+        const char* label;
+        const char* example;
+    };
+    static constexpr EhNamespaceDef kNamespaces[] = {
+        {"female",    "f",   "Feminino",    "female:\"sole female$\""},
+        {"male",      "m",   "Masculino",   "male:\"sole male$\""},
+        {"mixed",     "x",   "Misto",       "mixed:\"group$\""},
+        {"artist",    "a",   "Artista",     "artist:\"nome$\""},
+        {"group",     "g",   "Grupo",       "group:\"circulo$\""},
+        {"parody",    "p",   "Paródia",     "parody:\"obra$\""},
+        {"character", "c",   "Personagem",  "character:\"nome$\""},
+        {"language",  "l",   "Idioma",      "language:portuguese"},
+        {"other",     "o",   "Outros",      "other:\"full color$\""},
+        {"cosplayer", "cos", "Cosplayer",   "cosplayer:\"nome$\""},
+        {"reclass",   "r",   "Recategoria", "reclass:\"manga$\""},
+        {"uploader",  "",    "Uploader",    "uploader:\"nome\""},
+    };
+
+    // Quote-aware scan to locate the start of the active trailing token
+    bool inQuotes = false;
+    int tokenStart = 0;
+    for (int i = 0; i < query.size(); ++i) {
+        const QChar ch = query.at(i);
+        if (ch == QLatin1Char('"')) {
+            inQuotes = !inQuotes;
+        } else if (ch.isSpace() && !inQuotes) {
+            tokenStart = i + 1;
+        }
+    }
+    if (tokenStart >= query.size()) return out;
+
+    QString token = query.mid(tokenStart);
     QString prefix;
     if (token.startsWith(QLatin1Char('-')) || token.startsWith(QLatin1Char('~'))) {
         prefix = token.left(1);
         token = token.mid(1);
     }
+    if (token.isEmpty()) return out;
+
     const int colon = token.indexOf(QLatin1Char(':'));
-    const QString nsFilter = (colon >= 0) ? token.left(colon).trimmed().toLower() : QString();
-    const QString searchPart = (colon >= 0) ? token.mid(colon + 1) : token;
-    if (searchPart.size() < 2) return out;
+    if (colon < 0) {
+        // Suggest matching E-Hentai/ExHentai category namespaces (even when tag DB isn't downloaded yet)
+        const QString low = token.toLower();
+        for (const auto& def : kNamespaces) {
+            const QString ns = QString::fromLatin1(def.ns);
+            const QString alias = QString::fromLatin1(def.alias);
+            const QString label = QString::fromUtf8(def.label);
+            const bool matches = ns.startsWith(low) ||
+                                 (!alias.isEmpty() && alias == low) ||
+                                 label.toLower().startsWith(low);
+            if (matches) {
+                out.append(QVariantMap{
+                    {QStringLiteral("isNamespace"), true},
+                    {QStringLiteral("ns"), ns},
+                    {QStringLiteral("alias"), alias},
+                    {QStringLiteral("key"), QString()},
+                    {QStringLiteral("translatedNs"), label},
+                    {QStringLiteral("translatedKey"),
+                     alias.isEmpty()
+                         ? QStringLiteral("%1 · ex: %2").arg(label, QString::fromUtf8(def.example))
+                         : QStringLiteral("%1 (atalho %2:) · ex: %3").arg(label, alias, QString::fromUtf8(def.example))},
+                    {QStringLiteral("token"), prefix + ns + QLatin1Char(':')},
+                    {QStringLiteral("replaceStart"), tokenStart},
+                    {QStringLiteral("count"), 0},
+                });
+            }
+        }
+    }
+
+    // Resolve short namespace aliases (e.g. f: -> female, a: -> artist, l: -> language)
+    QString nsFilter;
+    QString searchPart = token;
+    if (colon >= 0) {
+        nsFilter = token.left(colon).trimmed().toLower();
+        for (const auto& def : kNamespaces) {
+            if (def.alias[0] != '\0' && nsFilter == QLatin1String(def.alias)) {
+                nsFilter = QString::fromLatin1(def.ns);
+                break;
+            }
+        }
+        searchPart = token.mid(colon + 1);
+        if (searchPart.startsWith(QLatin1Char('"'))) searchPart.remove(0, 1);
+        if (searchPart.endsWith(QLatin1Char('"'))) searchPart.chop(1);
+        if (searchPart.endsWith(QLatin1Char('$'))) searchPart.chop(1);
+
+        // If user just typed "female:" or "f:" (before 2 chars of tag name), show inline syntax hint
+        if (searchPart.size() < 2) {
+            for (const auto& def : kNamespaces) {
+                if (nsFilter == QLatin1String(def.ns)) {
+                    out.append(QVariantMap{
+                        {QStringLiteral("isNamespace"), true},
+                        {QStringLiteral("isHint"), true},
+                        {QStringLiteral("ns"), nsFilter},
+                        {QStringLiteral("alias"), QString::fromLatin1(def.alias)},
+                        {QStringLiteral("key"), QStringLiteral("\"tag$\"")},
+                        {QStringLiteral("translatedNs"), QString::fromUtf8(def.label)},
+                        {QStringLiteral("translatedKey"),
+                         QStringLiteral("%1 · use aspas se tiver espaço e $ para exato · ex: %2")
+                             .arg(QString::fromUtf8(def.label), QString::fromUtf8(def.example))},
+                        {QStringLiteral("token"), prefix + nsFilter + QStringLiteral(":\"")},
+                        {QStringLiteral("replaceStart"), tokenStart},
+                        {QStringLiteral("count"), 0},
+                    });
+                    break;
+                }
+            }
+            return out;
+        }
+    }
+
+    if (!m_db || searchPart.size() < 2) return out;
 
     auto rows = m_db->searchTags(searchPart, nsFilter.isEmpty() ? limit * 2 : limit * 6);
     if (!nsFilter.isEmpty()) {
@@ -76,15 +177,18 @@ QVariantList TagTranslationService::autocomplete(const QString& query, int limit
         return a.key.size() < b.key.size();
     });
 
-    for (int i = 0; i < qMin(static_cast<int>(rows.size()), limit); ++i) {
+    const int remaining = qMax(0, limit - static_cast<int>(out.size()));
+    for (int i = 0; i < qMin(static_cast<int>(rows.size()), remaining); ++i) {
         const auto& r = rows.at(i);
         const QString fullToken = prefix + QStringLiteral("%1:\"%2$\"").arg(r.ns, r.key);
         out.append(QVariantMap{
+            {QStringLiteral("isNamespace"), false},
             {QStringLiteral("ns"), r.ns},
             {QStringLiteral("key"), r.key},
             {QStringLiteral("translatedNs"), r.translatedNamespace},
             {QStringLiteral("translatedKey"), r.tagName},
             {QStringLiteral("token"), fullToken},
+            {QStringLiteral("replaceStart"), tokenStart},
             {QStringLiteral("count"), counts.value(r.ns + QLatin1Char(':') + r.key, 0)},
         });
     }

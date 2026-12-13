@@ -64,7 +64,57 @@ DialogShell {
             id: kwField
             Layout.fillWidth: true
             leadingIcon: "search"
-            placeholderText: mode === "client" ? "ex: english -males_only" : "ex: artist:\"name$\" language:portuguese"
+            placeholderText: mode === "client" ? "ex: english -males_only" : 'ex: female:"sole female$" artist:"nome$" -l:chinese'
+        }
+        Flow {
+            visible: dlg.mode === "eh"
+            Layout.fillWidth: true
+            spacing: 5
+            Repeater {
+                model: ["female", "male", "mixed", "artist", "group", "parody", "character", "language", "other", "cosplayer", "reclass", "uploader"]
+                delegate: Rectangle {
+                    readonly property color tint: Theme.nsColor(modelData)
+                    height: 20
+                    width: dlgNsLbl.implicitWidth + 10
+                    radius: Theme.rXs
+                    color: dlgNsMa.containsMouse
+                           ? Qt.rgba(tint.r, tint.g, tint.b, 0.24)
+                           : Qt.rgba(tint.r, tint.g, tint.b, 0.12)
+                    border.width: 1
+                    border.color: Qt.rgba(tint.r, tint.g, tint.b, dlgNsMa.containsMouse ? 0.55 : 0.25)
+                    Text {
+                        id: dlgNsLbl
+                        anchors.centerIn: parent
+                        text: modelData + ":"
+                        color: Theme.fgLight
+                        font.family: Theme.fontMono
+                        font.pixelSize: 10
+                    }
+                    MouseArea {
+                        id: dlgNsMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: function(mouse) {
+                            var cur = kwField.text || ""
+                            var sep = (cur.length > 0 && !cur.endsWith(" ")) ? " " : ""
+                            kwField.text = cur + sep + (mouse.button === Qt.RightButton ? "-" : "") + modelData + ":"
+                            kwField.forceInputFocus()
+                            kwField.moveCursorToEnd()
+                        }
+                    }
+                }
+            }
+        }
+        Text {
+            visible: dlg.mode === "eh"
+            text: 'Sintaxe: categoria:"tag com espaço$" · -excluir · ~ou · *curinga (botão direito insere -)'
+            color: Theme.muted
+            font.family: Theme.fontMono
+            font.pixelSize: 10
+            wrapMode: Text.Wrap
+            Layout.fillWidth: true
         }
     }
 

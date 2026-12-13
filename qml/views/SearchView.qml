@@ -12,6 +12,40 @@ Item {
 
     property var suggestions: []
     property bool showSuggestions: false
+    property bool showSyntaxGuide: false
+
+    readonly property var ehNamespaces: [
+        { ns: "female",    alias: "f",   label: "Feminino",    example: 'female:"sole female$"' },
+        { ns: "male",      alias: "m",   label: "Masculino",   example: 'male:"sole male$"' },
+        { ns: "mixed",     alias: "x",   label: "Misto",       example: 'mixed:"group$"' },
+        { ns: "artist",    alias: "a",   label: "Artista",     example: 'artist:"nome$"' },
+        { ns: "group",     alias: "g",   label: "Grupo",       example: 'group:"circulo$"' },
+        { ns: "parody",    alias: "p",   label: "Paródia",     example: 'parody:"obra$"' },
+        { ns: "character", alias: "c",   label: "Personagem",  example: 'character:"nome$"' },
+        { ns: "language",  alias: "l",   label: "Idioma",      example: "language:portuguese" },
+        { ns: "other",     alias: "o",   label: "Outros",      example: 'other:"full color$"' },
+        { ns: "cosplayer", alias: "cos", label: "Cosplayer",   example: 'cosplayer:"nome$"' },
+        { ns: "reclass",   alias: "r",   label: "Recategoria", example: 'reclass:"manga$"' },
+        { ns: "uploader",  alias: "",    label: "Uploader",    example: 'uploader:"nome"' }
+    ]
+
+    function insertNamespacePrefix(ns, exclude) {
+        var cur = searchField.text || ""
+        var sep = (cur.length > 0 && !cur.endsWith(" ")) ? " " : ""
+        searchField.text = cur + sep + (exclude ? "-" : "") + ns + ":"
+        searchView.showSyntaxGuide = false
+        searchField.forceInputFocus()
+        searchField.moveCursorToEnd()
+    }
+
+    function insertRawSnippet(snippet) {
+        var cur = searchField.text || ""
+        var sep = (cur.length > 0 && !cur.endsWith(" ")) ? " " : ""
+        searchField.text = cur + sep + snippet + " "
+        searchView.showSyntaxGuide = false
+        searchField.forceInputFocus()
+        searchField.moveCursorToEnd()
+    }
 
     function focusSearchInput() {
         searchField.forceInputFocus()
@@ -20,6 +54,7 @@ Item {
 
     function submitCurrent() {
         showSuggestions = false
+        showSyntaxGuide = false
         var tab = Browse.searchTabs[Browse.activeSearchTab]
         var cfg = tab ? tab.config : {}
         Browse.runSearch(searchField.text, cfg, true)
@@ -146,9 +181,9 @@ Item {
                     id: searchField
                     Layout.fillWidth: true
                     leadingIcon: "search"
-                    placeholderText: "Buscar no E-Hentai/ExHentai por tags, título ou colar URL de galeria..."
+                    placeholderText: 'Ex: female:"sole female$" artist:nome -l:chinese · ou cole URL de galeria...'
                     onTextChanged: {
-                        if (text.trim().length >= 2) {
+                        if (text.length >= 1 && !text.endsWith(" ")) {
                             searchView.suggestions = TagTranslation.autocomplete(text, 12)
                             searchView.showSuggestions = searchView.suggestions.length > 0
                         } else {
@@ -166,10 +201,21 @@ Item {
                 }
 
                 AppButton {
+                    variant: searchView.showSyntaxGuide ? "accent-subtle" : "ghost"
+                    iconName: "tag"
+                    text: "Sintaxe"
+                    onClicked: {
+                        searchView.showSuggestions = false
+                        searchView.showSyntaxGuide = !searchView.showSyntaxGuide
+                    }
+                }
+
+                AppButton {
                     variant: "secondary"
                     iconName: "filter"
                     text: Theme.tr("action.filter")
                     onClicked: {
+                        searchView.showSyntaxGuide = false
                         var tab = Browse.searchTabs[Browse.activeSearchTab]
                         searchView.openFilterDialog(tab ? tab.config : {})
                     }
@@ -181,6 +227,97 @@ Item {
                     color: Theme.fgMuted
                     font.family: Theme.fontMono
                     font.pixelSize: 11
+                }
+            }
+        }
+
+        // Interactive E-Hentai/ExHentai tag category prefix strip (click = prefix, right-click = exclude -)
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 34
+            color: Theme.bgCanvas
+            Rectangle { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right; height: 1; color: Theme.borderSubtle }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 14
+                anchors.rightMargin: 14
+                spacing: 8
+
+                Text {
+                    text: "TAGS:"
+                    color: Theme.muted
+                    font.family: Theme.fontMono
+                    font.pixelSize: 10
+                    font.letterSpacing: 0.8
+                }
+
+                Flickable {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    contentWidth: nsStrip.implicitWidth
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+
+                    Row {
+                        id: nsStrip
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 5
+
+                        Repeater {
+                            model: searchView.ehNamespaces
+                            delegate: Rectangle {
+                                readonly property color tint: Theme.nsColor(modelData.ns)
+                                height: 22
+                                width: nsChipRow.implicitWidth + 12
+                                radius: Theme.rXs
+                                color: nsMa.containsMouse
+                                       ? Qt.rgba(tint.r, tint.g, tint.b, 0.24)
+                                       : Qt.rgba(tint.r, tint.g, tint.b, 0.12)
+                                border.width: 1
+                                border.color: nsMa.containsMouse
+                                              ? Qt.rgba(tint.r, tint.g, tint.b, 0.55)
+                                              : Qt.rgba(tint.r, tint.g, tint.b, 0.26)
+
+                                Row {
+                                    id: nsChipRow
+                                    anchors.centerIn: parent
+                                    spacing: 4
+                                    Rectangle {
+                                        width: 5; height: 5; radius: 3
+                                        color: tint
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+                                    Text {
+                                        text: modelData.ns + ":"
+                                        color: Theme.fgLight
+                                        font.family: Theme.fontMono
+                                        font.pixelSize: 11
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+                                }
+
+                                MouseArea {
+                                    id: nsMa
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: function(mouse) {
+                                        searchView.insertNamespacePrefix(modelData.ns, mouse.button === Qt.RightButton)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text {
+                    visible: searchView.width > 980
+                    text: 'categoria:"tag$" · -excluir · ~ou · botão dir = -'
+                    color: Theme.muted
+                    font.family: Theme.fontMono
+                    font.pixelSize: 10
                 }
             }
         }
@@ -265,8 +402,8 @@ Item {
         visible: searchView.showSuggestions && searchView.suggestions.length > 0
         x: 14
         y: 88
-        width: Math.min(540, parent.width - 28)
-        height: Math.min(300, sugList.contentHeight + 10)
+        width: Math.min(600, parent.width - 28)
+        height: Math.min(320, sugList.contentHeight + 10)
         z: 50
         radius: Theme.rMd
         color: Theme.bgElevated
@@ -281,6 +418,8 @@ Item {
             clip: true
             spacing: 2
             delegate: Rectangle {
+                readonly property bool isNs: Boolean(modelData.isNamespace)
+                readonly property color nsTint: Theme.nsColor(modelData.ns)
                 width: sugList.width
                 height: 30
                 radius: Theme.rXs
@@ -290,21 +429,259 @@ Item {
                     anchors.fill: parent
                     anchors.leftMargin: 10; anchors.rightMargin: 10
                     spacing: 8
-                    Text { text: modelData.ns + ":" + modelData.key; color: Theme.fgBright; font.family: Theme.fontMono; font.pixelSize: 12 }
-                    Text { visible: (modelData.translatedKey || "").length > 0; text: modelData.translatedKey; color: Theme.fgMuted; font.pixelSize: 11; Layout.fillWidth: true; elide: Text.ElideRight }
-                    Text { visible: modelData.count > 0; text: String(modelData.count); color: Theme.muted; font.family: Theme.fontMono; font.pixelSize: 10 }
+
+                    Rectangle {
+                        width: 6; height: 6; radius: 3
+                        color: nsTint
+                    }
+                    Text {
+                        text: isNs
+                              ? (modelData.key ? (modelData.ns + ":" + modelData.key) : (modelData.ns + ":"))
+                              : (modelData.ns + ":" + modelData.key)
+                        color: isNs ? nsTint : Theme.fgBright
+                        font.family: Theme.fontMono
+                        font.pixelSize: 12
+                        font.weight: isNs ? Font.DemiBold : Font.Normal
+                    }
+                    Text {
+                        visible: (modelData.translatedKey || "").length > 0
+                        text: modelData.translatedKey
+                        color: Theme.fgMuted
+                        font.pixelSize: 11
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
+                    }
+                    Text {
+                        visible: (modelData.count || 0) > 0
+                        text: String(modelData.count)
+                        color: Theme.muted
+                        font.family: Theme.fontMono
+                        font.pixelSize: 10
+                    }
                 }
 
                 MouseArea {
                     id: sMa
                     anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
                     onClicked: {
-                        var parts = searchField.text.trim().split(/\s+/)
-                        parts.pop()
-                        parts.push(modelData.token)
-                        searchField.text = parts.join(" ") + " "
-                        searchView.showSuggestions = false
+                        var startIdx = (modelData.replaceStart !== undefined && modelData.replaceStart >= 0)
+                                       ? modelData.replaceStart
+                                       : searchField.text.length
+                        var base = searchField.text.slice(0, startIdx)
+                        var suffix = isNs ? "" : " "
+                        searchField.text = base + modelData.token + suffix
+                        searchView.showSuggestions = isNs
                         searchField.forceInputFocus()
+                        searchField.moveCursorToEnd()
+                    }
+                }
+            }
+        }
+    }
+
+    // E-Hentai / ExHentai Tag Syntax Cheat-Sheet Popover
+    Rectangle {
+        visible: searchView.showSyntaxGuide
+        anchors.right: parent.right
+        anchors.rightMargin: 14
+        y: 92
+        width: Math.min(540, parent.width - 28)
+        height: Math.min(parent.height - 110, guideCol.implicitHeight + 28)
+        z: 55
+        radius: Theme.rMd
+        color: Theme.bgElevated
+        border.width: 1
+        border.color: Theme.accentBorder
+
+        MouseArea { anchors.fill: parent } // keep clicks inside from passing through
+
+        Flickable {
+            anchors.fill: parent
+            anchors.margins: 14
+            contentWidth: width
+            contentHeight: guideCol.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+
+            ColumnLayout {
+                id: guideCol
+                width: parent.width
+                spacing: 10
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    AppIcon { name: "tag"; size: 14; color: Theme.accent }
+                    Text {
+                        text: "Como buscar tags no E-Hentai / ExHentai"
+                        color: Theme.fgBright
+                        font.family: Theme.fontSans
+                        font.pixelSize: 13
+                        font.weight: Font.DemiBold
+                        Layout.fillWidth: true
+                    }
+                    AppButton {
+                        compact: true
+                        variant: "ghost"
+                        iconName: "close"
+                        onClicked: searchView.showSyntaxGuide = false
+                    }
+                }
+
+                // Core syntax rules
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: rulesCol.implicitHeight + 16
+                    radius: Theme.rSm
+                    color: Theme.bgCard
+                    border.width: 1
+                    border.color: Theme.borderSubtle
+
+                    ColumnLayout {
+                        id: rulesCol
+                        anchors.fill: parent
+                        anchors.margins: 8
+                        spacing: 5
+
+                        Repeater {
+                            model: [
+                                { code: 'categoria:"tag$"', desc: "Forma exata: use aspas se tiver espaço e $ no final (ex: female:\"sole female$\")" },
+                                { code: "-categoria:tag",   desc: "Excluir tag dos resultados (ex: -male:\"yaoi$\" ou -l:chinese)" },
+                                { code: "~tag1 ~tag2",      desc: "Operador OU: retorna galerias com qualquer uma das tags" },
+                                { code: "artist:nome*",     desc: "Curinga (*): encontra qualquer tag que comece com o prefixo" }
+                            ]
+                            delegate: RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Rectangle {
+                                    Layout.preferredWidth: 132
+                                    Layout.preferredHeight: 20
+                                    radius: Theme.rXs
+                                    color: Theme.bgDeep
+                                    Text {
+                                        anchors.centerIn: parent
+                                        text: modelData.code
+                                        color: Theme.accent
+                                        font.family: Theme.fontMono
+                                        font.pixelSize: 10
+                                    }
+                                }
+                                Text {
+                                    text: modelData.desc
+                                    color: Theme.fgLight
+                                    font.family: Theme.fontSans
+                                    font.pixelSize: 11
+                                    wrapMode: Text.Wrap
+                                    Layout.fillWidth: true
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text {
+                    text: "CATEGORIAS (CLIQUE PARA INSERIR · BOTÃO DIREITO PARA EXCLUIR)"
+                    color: Theme.muted
+                    font.family: Theme.fontMono
+                    font.pixelSize: 10
+                    font.letterSpacing: 0.6
+                }
+
+                GridLayout {
+                    Layout.fillWidth: true
+                    columns: 2
+                    columnSpacing: 6
+                    rowSpacing: 5
+
+                    Repeater {
+                        model: searchView.ehNamespaces
+                        delegate: Rectangle {
+                            readonly property color tint: Theme.nsColor(modelData.ns)
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 34
+                            radius: Theme.rSm
+                            color: gNsMa.containsMouse ? Theme.hoverFill : Theme.bgCard
+                            border.width: 1
+                            border.color: gNsMa.containsMouse ? Qt.rgba(tint.r, tint.g, tint.b, 0.55) : Theme.borderSubtle
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 8; anchors.rightMargin: 8
+                                spacing: 6
+
+                                Rectangle { width: 6; height: 6; radius: 3; color: tint }
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 1
+                                    Row {
+                                        spacing: 5
+                                        Text {
+                                            text: modelData.ns + ":"
+                                            color: Theme.fgBright
+                                            font.family: Theme.fontMono
+                                            font.pixelSize: 11
+                                            font.weight: Font.DemiBold
+                                        }
+                                        Text {
+                                            visible: modelData.alias.length > 0
+                                            text: "(" + modelData.alias + ":)"
+                                            color: Theme.muted
+                                            font.family: Theme.fontMono
+                                            font.pixelSize: 10
+                                        }
+                                        Text {
+                                            text: modelData.label
+                                            color: Theme.fgMuted
+                                            font.family: Theme.fontSans
+                                            font.pixelSize: 10
+                                        }
+                                    }
+                                    Text {
+                                        text: modelData.example
+                                        color: Theme.muted
+                                        font.family: Theme.fontMono
+                                        font.pixelSize: 9
+                                        elide: Text.ElideRight
+                                        Layout.fillWidth: true
+                                    }
+                                }
+                            }
+
+                            MouseArea {
+                                id: gNsMa
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: function(mouse) {
+                                    searchView.insertNamespacePrefix(modelData.ns, mouse.button === Qt.RightButton)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Autocomplete tag database status / quick download
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Text {
+                        text: TagTranslation.tagCount > 0
+                              ? ("Autocomplete ativo com " + TagTranslation.tagCount + " tags indexadas.")
+                              : "Dica: baixe o banco de tags para autocompletar nomes automaticamente ao digitar."
+                        color: Theme.fgMuted
+                        font.family: Theme.fontSans
+                        font.pixelSize: 11
+                        wrapMode: Text.Wrap
+                        Layout.fillWidth: true
+                    }
+                    AppButton {
+                        visible: TagTranslation.tagCount === 0
+                        compact: true
+                        variant: "accent-subtle"
+                        iconName: "download"
+                        enabled: !TagTranslation.downloading
+                        text: TagTranslation.downloading ? "Baixando..." : "Baixar tags"
+                        onClicked: TagTranslation.updateDatabase()
                     }
                 }
             }

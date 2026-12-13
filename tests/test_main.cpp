@@ -20,6 +20,7 @@
 #include "reader/ImageCacheManager.h"
 #include "services/AlreadyReadService.h"
 #include "services/BlockRuleService.h"
+#include "services/TagTranslationService.h"
 #include "services/DownloadService.h"
 #include "services/GalleryIdentityMatcher.h"
 #include "services/GoogleSyncService.h"
@@ -674,6 +675,38 @@ private slots:
         resp->cancel(); // second cancel must be a no-op
         QCOMPARE(finishedCount, 1);
         delete resp;
+    }
+
+    void testEhNamespaceHintsAndAliasAutocomplete() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        DatabaseManager db;
+        QVERIFY(db.open(tmp.filePath(QStringLiteral("tags.sqlite"))));
+        QVERIFY(db.replaceAllTags({
+            {QStringLiteral("female"), QStringLiteral("sole female"), QStringLiteral("Feminino"), QStringLiteral("Mulher única"), QString(), QString(), QString()},
+            {QStringLiteral("male"), QStringLiteral("sole male"), QStringLiteral("Masculino"), QStringLiteral("Homem único"), QString(), QString(), QString()},
+        }));
+        TagTranslationService svc(&db, nullptr, nullptr);
+        svc.load();
+
+        // 1. Namespace prefix suggestion ("-fe" -> "-female:")
+        const auto nsSugs = svc.autocomplete(QStringLiteral("-fe"), 10);
+        QVERIFY(!nsSugs.isEmpty());
+        QCOMPARE(nsSugs.first().toMap().value(QStringLiteral("token")).toString(), QStringLiteral("-female:"));
+        QVERIFY(nsSugs.first().toMap().value(QStringLiteral("isNamespace")).toBool());
+
+        // 2. Inline syntax hint right after "f:"
+        const auto hintSugs = svc.autocomplete(QStringLiteral("f:"), 10);
+        QCOMPARE(hintSugs.size(), 1);
+        QCOMPARE(hintSugs.first().toMap().value(QStringLiteral("ns")).toString(), QStringLiteral("female"));
+
+        // 3. Alias + quote-aware token parsing ("artist:\"bob\" f:\"sole fem")
+        const QString q = QStringLiteral("artist:\"bob\" f:\"sole fem");
+        const auto tagSugs = svc.autocomplete(q, 10);
+        QCOMPARE(tagSugs.size(), 1);
+        const auto first = tagSugs.first().toMap();
+        QCOMPARE(first.value(QStringLiteral("token")).toString(), QStringLiteral("female:\"sole female$\""));
+        QCOMPARE(first.value(QStringLiteral("replaceStart")).toInt(), 13);
     }
 };
 
