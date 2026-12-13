@@ -73,7 +73,25 @@ echo "==> Packaging AppImage with linuxdeploy + Qt6 plugin..."
     --appdir "$APPDIR" \
     --desktop-file "$APPDIR/usr/share/applications/app.acervo.hc.desktop" \
     --icon-file "$APPDIR/usr/share/icons/hicolor/512x512/apps/app.acervo.hc.png" \
-    --plugin qt \
+    --plugin qt
+
+# Ensure Wayland EGL/Vulkan client buffer integrations and XCB GL integrations are always deployed
+# (linuxdeploy-plugin-qt omits wayland-graphics-integration-client on newer Qt 6.10+ setups)
+PATCHELF_BIN="$LD_EXTRACT/usr/bin/patchelf"
+for pdir in wayland-graphics-integration-client xcbglintegrations; do
+    if [[ -d "$QT_PLUGINS_DIR/$pdir" ]]; then
+        mkdir -p "$APPDIR/usr/plugins/$pdir"
+        cp -a "$QT_PLUGINS_DIR/$pdir"/*.so "$APPDIR/usr/plugins/$pdir/" 2>/dev/null || true
+        if [[ -x "$PATCHELF_BIN" ]]; then
+            for so in "$APPDIR/usr/plugins/$pdir"/*.so; do
+                [[ -f "$so" ]] && "$PATCHELF_BIN" --set-rpath '$ORIGIN/../../lib' "$so" || true
+            done
+        fi
+    fi
+done
+
+"$LD_EXTRACT/AppRun" \
+    --appdir "$APPDIR" \
     --output appimage
 
 # linuxdeploy may name the output in CWD; normalize to dist/

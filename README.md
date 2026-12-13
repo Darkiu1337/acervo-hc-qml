@@ -11,16 +11,31 @@ Leitor leve e rápido em **C++20 + Qt6 Quick (QML)** para **E-Hentai / ExHentai*
 
 ---
 
-## 📦 Download & Instalação (AppImage)
+## 📦 Download & Instalação
+
+### Arch Linux / Omarchy (recomendado — nativo, ~9 MB)
+
+Instale usando o [`packaging/PKGBUILD`](packaging/PKGBUILD) (ou direto do Release):
+
+```bash
+makepkg -si -p packaging/PKGBUILD
+```
+
+Ou compile e instale em `~/.local` sem `sudo`:
+
+```bash
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j$(nproc)
+cmake --install build --prefix ~/.local
+```
+
+### Outras distros Linux (AppImage)
 
 Baixe o `.AppImage` mais recente em **[Releases](https://github.com/Darkiu1337/acervo-hc-qml/releases/latest)**:
 
 ```bash
 chmod +x AcervoHC-QML-*.AppImage
 ./AcervoHC-QML-*.AppImage
-
-# Ou instale no launcher via appimage (Omarchy):
-appimage install AcervoHC-QML-*.AppImage
 ```
 
 ---

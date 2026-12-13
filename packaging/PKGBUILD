@@ -1,0 +1,53 @@
+# Maintainer: Darkiu1337 <88014739+Darkiu1337@users.noreply.github.com>
+pkgname=acervo-hc-qml
+pkgver=2.0.0
+pkgrel=1
+pkgdesc="Leitor nativo C++20/Qt6-QML para E-Hentai/ExHentai, Xlecx e nhentai com tema Omarchy ao vivo e upscale neural Vulkan"
+arch=('x86_64')
+url="https://github.com/Darkiu1337/acervo-hc-qml"
+license=('Apache-2.0')
+depends=(
+    'qt6-base'
+    'qt6-declarative'
+    'qt6-svg'
+    'qt6-imageformats'
+    'qt6-wayland'
+    'sqlite'
+    'libarchive'
+    'zlib'
+)
+makedepends=(
+    'cmake'
+    'ninja'
+    'gcc'
+    'pkgconf'
+)
+optdepends=(
+    'vulkan-icd-loader: suporte a upscale neural Vulkan (Real-CUGAN / Upscayl)'
+    'nomacs: visualizador externo de imagens recomendado'
+    'imv: visualizador externo leve para Wayland'
+)
+provides=('acervo-hc')
+conflicts=('acervo-hc')
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+    cd "${srcdir}/${pkgname}-${pkgver}"
+    cmake -B build -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/usr \
+        -DACERVO_BUILD_TESTS=ON
+    cmake --build build
+}
+
+check() {
+    cd "${srcdir}/${pkgname}-${pkgver}"
+    ctest --test-dir build --output-on-failure
+}
+
+package() {
+    cd "${srcdir}/${pkgname}-${pkgver}"
+    DESTDIR="${pkgdir}" cmake --install build
+    install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}
