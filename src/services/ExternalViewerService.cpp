@@ -9,6 +9,7 @@
 #include <QFileInfo>
 #include <QProcess>
 #include <QStandardPaths>
+#include <memory>
 
 namespace acervo {
 
@@ -78,25 +79,50 @@ bool ExternalViewerService::launchProcess(const QString& viewerPath, const QStri
     auto* proc = new QProcess(this);
     const QStringList args = buildArgs(viewerPath, targetPath);
     const qint64 startMs = QDateTime::currentMSecsSinceEpoch();
-    const QString procName = QFileInfo(viewerPath).fileName();
+    const QString procName = QFileInfo(viewerPath).fileName().left(15); // Linux /proc/pid/comm max 15 chars
+
+    connect(proc, &QProcess::errorOccurred, this, [this, proc, viewerPath, cleanupDir](QProcess::ProcessError err) {
+        if (err == QProcess::FailedToStart) {
+            emit toastMessage(QStringLiteral("Falha ao abrir visualizador externo: %1").arg(viewerPath));
+            if (!cleanupDir.isEmpty()) QDir(cleanupDir).removeRecursively();
+            proc->deleteLater();
+        }
+    });
 
     connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
             [this, proc, cleanupDir, startMs, procName](int, QProcess::ExitStatus) {
                 proc->deleteLater();
                 if (cleanupDir.isEmpty()) return;
                 if (QDateTime::currentMSecsSinceEpoch() - startMs < 2000) {
-                    // Single-instance viewer handed off to existing process; poll pgrep every 3s
+                    // Single-instance viewer handed off to existing process; poll pgrep asynchronously
                     auto* poll = new QTimer(this);
                     poll->setInterval(3000);
-                    connect(poll, &QTimer::timeout, this, [poll, cleanupDir, procName]() {
-                        QProcess pg;
-                        pg.start(QStringLiteral("pgrep"), {QStringLiteral("-x"), procName});
-                        pg.waitForFinished(1000);
-                        if (pg.exitCode() != 0) {
-                            QDir(cleanupDir).removeRecursively();
+                    auto checks = std::make_shared<int>(0);
+                    connect(poll, &QTimer::timeout, this, [this, poll, cleanupDir, procName, checks]() {
+                        if (++(*checks) > 1200) { // 1h hard cap
                             poll->stop();
                             poll->deleteLater();
+                            return;
                         }
+                        auto* pg = new QProcess(this);
+                        connect(pg, &QProcess::errorOccurred, pg, [pg, poll](QProcess::ProcessError err) {
+                            if (err == QProcess::FailedToStart) {
+                                // pgrep unavailable; let orphan timer clean up later instead of leaking timer forever
+                                poll->stop();
+                                poll->deleteLater();
+                                pg->deleteLater();
+                            }
+                        });
+                        connect(pg, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), pg,
+                                [pg, poll, cleanupDir](int code, QProcess::ExitStatus) {
+                                    pg->deleteLater();
+                                    if (code != 0) {
+                                        QDir(cleanupDir).removeRecursively();
+                                        poll->stop();
+                                        poll->deleteLater();
+                                    }
+                                });
+                        pg->start(QStringLiteral("pgrep"), {QStringLiteral("-x"), procName});
                     });
                     poll->start();
                 } else {
@@ -105,11 +131,6 @@ bool ExternalViewerService::launchProcess(const QString& viewerPath, const QStri
             });
 
     proc->start(viewerPath, args);
-    if (!proc->waitForStarted(3000)) {
-        proc->deleteLater();
-        emit toastMessage(QStringLiteral("Falha ao abrir visualizador externo: %1").arg(viewerPath));
-        return false;
-    }
     return true;
 }
 
@@ -123,9 +144,11 @@ void ExternalViewerService::openOnlineGallery(qint64 gid, GallerySource source,
     if (pages.isEmpty()) return;
 
     cancel();
+    ++m_generation;
     m_cancelled = false;
     m_busy = true;
     m_viewerLaunched = false;
+    m_firstFilePath.clear();
     m_currentSource = source;
     m_donePages = 0;
     m_totalPages = static_cast<int>(pages.size());
@@ -165,37 +188,42 @@ void ExternalViewerService::downloadNextOnlinePage() {
         return;
     }
 
+    const quint64 gen = m_generation;
     const auto pair = m_pendingOrder.takeFirst();
     const int idx = pair.first;
     const auto th = pair.second;
     m_stage = QStringLiteral("Baixando página %1/%2...").arg(m_donePages + 1).arg(m_totalPages);
     emit progressChanged();
 
-    auto doFetch = [this, idx](const QString& url) {
-        if (m_cancelled || url.isEmpty()) {
-            cancel();
+    QPointer<ExternalViewerService> self(this);
+    auto doFetch = [self, gen, idx](const QString& url) {
+        if (!self || self->m_generation != gen || self->m_cancelled) return;
+        if (url.isEmpty()) {
+            self->cancel();
             return;
         }
-        const QString dest = QDir(m_sessionDir).filePath(QStringLiteral("%1.jpg").arg(idx + 1, 5, 10, QLatin1Char('0')));
+        const QString dest = QDir(self->m_sessionDir).filePath(QStringLiteral("%1.jpg").arg(idx + 1, 5, 10, QLatin1Char('0')));
         RequestOptions opts;
         opts.timeoutMs = 60000;
-        if (m_currentSource == GallerySource::EH) { opts.useEhCookies = true; opts.allowDomainFronting = true; }
-        else if (m_currentSource == GallerySource::Xlecx) { opts.useXlecxCookies = true; opts.headers.insert(QStringLiteral("Referer"), QStringLiteral("https://xlecx.one/")); }
-        else if (m_currentSource == GallerySource::NHentai) { opts.headers.insert(QStringLiteral("Referer"), QStringLiteral("https://nhentai.net/")); }
+        if (self->m_currentSource == GallerySource::EH) { opts.useEhCookies = true; opts.allowDomainFronting = true; }
+        else if (self->m_currentSource == GallerySource::Xlecx) { opts.useXlecxCookies = true; opts.headers.insert(QStringLiteral("Referer"), QStringLiteral("https://xlecx.one/")); }
+        else if (self->m_currentSource == GallerySource::NHentai) { opts.headers.insert(QStringLiteral("Referer"), QStringLiteral("https://nhentai.net/")); }
 
-        m_net->downloadToFile(QUrl(url), dest, opts, nullptr, [this, dest](bool ok, int, const QString&) {
-            if (!ok || m_cancelled) {
-                cancel();
+        self->m_activeReply = self->m_net->downloadToFile(QUrl(url), dest, opts, nullptr, [self, gen, dest](bool ok, int, const QString&) {
+            if (!self || self->m_generation != gen) return;
+            self->m_activeReply.clear();
+            if (!ok || self->m_cancelled) {
+                self->cancel();
                 return;
             }
-            ++m_donePages;
-            if (m_firstFilePath.isEmpty()) m_firstFilePath = dest;
-            if (m_streamMode && !m_viewerLaunched) {
-                m_viewerLaunched = true;
-                launchProcess(m_settings->externalViewerPath(), m_firstFilePath, m_sessionDir);
+            ++self->m_donePages;
+            if (self->m_firstFilePath.isEmpty()) self->m_firstFilePath = dest;
+            if (self->m_streamMode && !self->m_viewerLaunched) {
+                self->m_viewerLaunched = true;
+                self->launchProcess(self->m_settings->externalViewerPath(), self->m_firstFilePath, self->m_sessionDir);
             }
-            emit progressChanged();
-            downloadNextOnlinePage();
+            emit self->progressChanged();
+            self->downloadNextOnlinePage();
         });
     };
 
@@ -209,8 +237,14 @@ void ExternalViewerService::downloadNextOnlinePage() {
 }
 
 void ExternalViewerService::cancel() {
+    ++m_generation;
     m_cancelled = true;
+    if (m_activeReply) {
+        m_activeReply->abort();
+        m_activeReply.clear();
+    }
     m_pendingOrder.clear();
+    m_firstFilePath.clear();
     m_busy = false;
     emit progressChanged();
 }

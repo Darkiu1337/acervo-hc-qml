@@ -4,7 +4,9 @@
 #include "../models/DownloadListModel.h"
 #include "../models/GalleryTypes.h"
 #include <QHash>
+#include <QNetworkReply>
 #include <QObject>
+#include <QPointer>
 #include <QQueue>
 #include <QSet>
 #include <QStringList>
@@ -87,6 +89,7 @@ public:
     // Utility
     static bool extractArchiveWithLibarchive(const QString& archivePath, const QString& destDir, QString* errorOut = nullptr);
     static bool naturalLess(const QString& a, const QString& b);
+    static qint64 stableLocalGid(const QString& path);
 
 signals:
     void groupsChanged();
@@ -141,6 +144,9 @@ private:
     QList<PendingImageTask> m_imageQueue;
     QSet<qint64> m_resolvingGalleries;
     QSet<qint64> m_pausedGids;
+    QSet<qint64> m_pausedArchiveGids;
+    QHash<qint64, QPointer<QNetworkReply>> m_activeArchiveReplies;
+    QHash<qint64, int> m_activeImagesPerGid;
     int m_activeImageDownloads = 0;
     int m_activeArchiveDownloads = 0;
 };

@@ -7,6 +7,8 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QTimeZone>
+#include <QJsonParseError>
+#include <QPointer>
 #include <QTimer>
 #include <QUrlQuery>
 
@@ -56,30 +58,47 @@ QString NHentaiClient::resolveHost(const QString& path, const QStringList& hosts
 
 void NHentaiClient::ensureCdnLoaded(std::function<void()> onReady) {
     if (m_cdnLoaded) {
-        onReady();
+        if (onReady) onReady();
         return;
     }
+    if (onReady) m_cdnWaiters.append(std::move(onReady));
+    if (m_cdnLoading) return;
+    m_cdnLoading = true;
+
+    QPointer<NHentaiClient> self(this);
     getJsonWithRetry(QUrl(QStringLiteral("https://nhentai.net/api/v2/cdn")), false,
-                     [this, onReady = std::move(onReady)](QByteArray body, QString) {
-                         m_cdnLoaded = true;
-                         const auto o = QJsonDocument::fromJson(body).object();
-                         auto readHosts = [](const QJsonArray& arr) {
-                             QStringList out;
-                             for (const auto& v : arr) {
-                                 QString s = v.toString().trimmed();
-                                 if (!s.isEmpty()) {
-                                     if (!s.startsWith(QStringLiteral("http"))) s = QStringLiteral("https://") + s;
-                                     while (s.endsWith(QLatin1Char('/'))) s.chop(1);
-                                     out.append(s);
-                                 }
+                     [self](QByteArray body, QString err) {
+                         if (!self) return;
+                         self->m_cdnLoading = false;
+                         if (err.isEmpty()) {
+                             QJsonParseError pe;
+                             const auto doc = QJsonDocument::fromJson(body, &pe);
+                             if (pe.error == QJsonParseError::NoError && doc.isObject()) {
+                                 const auto o = doc.object();
+                                 auto readHosts = [](const QJsonArray& arr) {
+                                     QStringList out;
+                                     for (const auto& v : arr) {
+                                         QString s = v.toString().trimmed();
+                                         if (!s.isEmpty()) {
+                                             if (!s.startsWith(QStringLiteral("http"))) s = QStringLiteral("https://") + s;
+                                             while (s.endsWith(QLatin1Char('/'))) s.chop(1);
+                                             out.append(s);
+                                         }
+                                     }
+                                     return out;
+                                 };
+                                 const auto img = readHosts(o.value(QStringLiteral("image_servers")).toArray());
+                                 const auto th = readHosts(o.value(QStringLiteral("thumb_servers")).toArray());
+                                 if (!img.isEmpty()) self->m_imageServers = img;
+                                 if (!th.isEmpty()) self->m_thumbServers = th;
+                                 self->m_cdnLoaded = true;
                              }
-                             return out;
-                         };
-                         const auto img = readHosts(o.value(QStringLiteral("image_servers")).toArray());
-                         const auto th = readHosts(o.value(QStringLiteral("thumb_servers")).toArray());
-                         if (!img.isEmpty()) m_imageServers = img;
-                         if (!th.isEmpty()) m_thumbServers = th;
-                         onReady();
+                         }
+                         auto waiters = std::move(self->m_cdnWaiters);
+                         self->m_cdnWaiters.clear();
+                         for (auto& fn : waiters) {
+                             if (fn) fn();
+                         }
                      });
 }
 
@@ -128,6 +147,7 @@ static Gallery summaryFromJson(const QJsonObject& o, const QStringList& thumbSer
     g.galleryUrl = QStringLiteral("https://nhentai.net/g/%1/").arg(id);
     g.title = o.value(QStringLiteral("english_title")).toString();
     g.altTitle = o.value(QStringLiteral("japanese_title")).toString();
+    if (g.title.isEmpty()) g.title = o.value(QStringLiteral("pretty_title")).toString();
     if (g.title.isEmpty()) g.title = g.altTitle;
     g.category = QStringLiteral("nhentai");
     g.pageCount = o.value(QStringLiteral("num_pages")).toInt();
@@ -148,14 +168,19 @@ GalleryPageResult NHentaiClient::parseSearchJson(const QByteArray& json, int cur
                                                  const QStringList& thumbServers) {
     GalleryPageResult res;
     res.currentPage = currentPage;
-    const auto root = QJsonDocument::fromJson(json).object();
+    QJsonParseError pe;
+    const auto doc = QJsonDocument::fromJson(json, &pe);
+    if (pe.error != QJsonParseError::NoError || !doc.isObject()) return res;
+    const auto root = doc.object();
     res.totalPages = root.value(QStringLiteral("num_pages")).toInt(1);
     const int total = root.value(QStringLiteral("total")).toInt();
     if (total > 0) res.totalCountText = QStringLiteral("%1 resultados").arg(total);
 
     for (const auto& v : root.value(QStringLiteral("result")).toArray()) {
         if (v.isObject()) {
-            res.galleries.append(summaryFromJson(v.toObject(), thumbServers));
+            const auto obj = v.toObject();
+            if (obj.value(QStringLiteral("id")).toVariant().toLongLong() <= 0) continue;
+            res.galleries.append(summaryFromJson(obj, thumbServers));
         }
     }
     res.hasMore = (currentPage < res.totalPages && !res.galleries.isEmpty());
@@ -165,7 +190,10 @@ GalleryPageResult NHentaiClient::parseSearchJson(const QByteArray& json, int cur
 std::optional<GalleryDetail> NHentaiClient::parseDetailJson(const QByteArray& json,
                                                             const QStringList& imageServers,
                                                             const QStringList& thumbServers) {
-    const auto o = QJsonDocument::fromJson(json).object();
+    QJsonParseError pe;
+    const auto doc = QJsonDocument::fromJson(json, &pe);
+    if (pe.error != QJsonParseError::NoError || !doc.isObject()) return std::nullopt;
+    const auto o = doc.object();
     const qint64 id = o.value(QStringLiteral("id")).toVariant().toLongLong();
     if (id <= 0) return std::nullopt;
 

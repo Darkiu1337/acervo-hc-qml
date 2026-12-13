@@ -8,6 +8,7 @@ Item {
     property var model: []
     property int currentIndex: 0
     property bool compact: false
+    property bool controlled: true
     signal activated(int index)
 
     readonly property string currentText: (model && currentIndex >= 0 && currentIndex < model.length)
@@ -55,7 +56,21 @@ Item {
             anchors.fill: parent
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
-            onClicked: pop.opened ? pop.close() : pop.open()
+            onClicked: {
+                if (pop.opened) {
+                    pop.close()
+                } else {
+                    var win = sel.Window.window
+                    var globalBottom = trigger.mapToItem(null, 0, trigger.height).y
+                    var popH = Math.min(296, (sel.model ? sel.model.length * 32 - 2 : 0) + 10)
+                    if (win && (globalBottom + popH + 12 > win.height)) {
+                        pop.y = -popH - 4
+                    } else {
+                        pop.y = trigger.height + 4
+                    }
+                    pop.open()
+                }
+            }
         }
     }
 
@@ -114,7 +129,7 @@ Item {
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     onClicked: {
-                        sel.currentIndex = index
+                        if (!sel.controlled) sel.currentIndex = index
                         sel.activated(index)
                         pop.close()
                     }

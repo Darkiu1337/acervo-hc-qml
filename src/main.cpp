@@ -33,31 +33,47 @@
 #include "services/TagTranslationService.h"
 #include "services/WatchedProgressService.h"
 
-#include <QCommandLineOption>
-#include <QCommandLineParser>
 #include <QCryptographicHash>
+#include <QDir>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QStandardPaths>
 #include <QSurfaceFormat>
+#include <QThreadPool>
 #include <QTimer>
+#include <QUrl>
+#include <iostream>
 
 using namespace acervo;
+
+static QString normalizeUriArg(const QString& raw) {
+    const QString s = raw.trimmed();
+    if (s.startsWith(QStringLiteral("acervo-hc://"), Qt::CaseInsensitive)) {
+        const QString rest = s.mid(12);
+        if (rest.startsWith(QStringLiteral("http://")) || rest.startsWith(QStringLiteral("https://"))) {
+            return rest;
+        }
+        return QStringLiteral("https://") + rest;
+    }
+    return s;
+}
 
 static QString parseGalleryArg(const QStringList& args) {
     for (int i = 1; i < args.size(); ++i) {
         const QString& a = args.at(i);
         if ((a == QLatin1String("-g") || a == QLatin1String("--gallery")) && i + 1 < args.size()) {
-            return args.at(i + 1).trimmed();
+            return normalizeUriArg(args.at(i + 1));
         }
         if (a.startsWith(QStringLiteral("--gallery="))) {
-            return a.mid(10).trimmed();
+            return normalizeUriArg(a.mid(10));
         }
-        if (a.startsWith(QStringLiteral("http://")) || a.startsWith(QStringLiteral("https://"))) {
-            return a.trimmed();
+        if (a.startsWith(QStringLiteral("http://")) || a.startsWith(QStringLiteral("https://")) ||
+            a.startsWith(QStringLiteral("acervo-hc://"), Qt::CaseInsensitive)) {
+            return normalizeUriArg(a);
         }
     }
     return {};
@@ -85,18 +101,31 @@ int main(int argc, char* argv[]) {
 
     const QString cliGalleryUrl = parseGalleryArg(app.arguments());
 
-    // Single-instance IPC (isolated per dataDir so tests/portable runs don't collide)
+    // Single-instance IPC inside a private owner-only directory (isolated per dataDir)
     const QString ipcHash = QString::fromLatin1(
-        QCryptographicHash::hash(AppPaths::instance().dataDir().toUtf8(), QCryptographicHash::Md5).toHex().left(12));
-    SingleInstance singleInstance(QStringLiteral("app.acervo.hc.ipc.") + ipcHash);
+        QCryptographicHash::hash(QDir(AppPaths::instance().dataDir()).canonicalPath().toUtf8(), QCryptographicHash::Md5)
+            .toHex()
+            .left(12));
+    const QString runtimeBase = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+    const QString ipcDir = !runtimeBase.isEmpty()
+                               ? QDir(runtimeBase).filePath(QStringLiteral("app.acervo.hc"))
+                               : AppPaths::instance().dataDir();
+    QDir().mkpath(ipcDir);
+    const QString ipcSocketPath = QDir(ipcDir).filePath(QStringLiteral("ipc.") + ipcHash + QStringLiteral(".sock"));
+    SingleInstance singleInstance(ipcSocketPath);
     if (singleInstance.sendToExisting(cliGalleryUrl.isEmpty() ? QStringLiteral("ACTIVATE") : (QStringLiteral("OPEN:") + cliGalleryUrl))) {
         return 0;
     }
-    singleInstance.listen();
+    if (!singleInstance.listen()) {
+        ACERVO_LOG_WARN("ipc", QStringLiteral("Failed to listen on single-instance socket: %1").arg(ipcSocketPath));
+    }
 
     // Core services
     DatabaseManager db;
-    db.open(AppPaths::instance().dbPath());
+    if (!db.open(AppPaths::instance().dbPath())) {
+        std::cerr << "Fatal: failed to open SQLite database at " << AppPaths::instance().dbPath().toStdString() << "\n";
+        return 1;
+    }
     db.importLegacyGetStorageIfNeeded(AppPaths::instance().legacyGetStoragePath());
     db.pruneExpiredHttpCache();
 
@@ -215,7 +244,16 @@ int main(int argc, char* argv[]) {
     engine.addImportPath(QStringLiteral("qrc:/"));
     engine.loadFromModule(QStringLiteral("AcervoHC"), QStringLiteral("Main"));
 
-    // Focus / open URL on IPC message from secondary invocation
+    // Focus / open URL on IPC message from secondary invocation (respecting Security lock!)
+    QString pendingLockedUrl;
+    QObject::connect(&security, &SecurityManager::stateChanged, &app, [&]() {
+        if (!security.isLocked() && !pendingLockedUrl.isEmpty()) {
+            const QString u = pendingLockedUrl;
+            pendingLockedUrl.clear();
+            appController.openGalleryUrl(u);
+        }
+    });
+
     QObject::connect(&singleInstance, &SingleInstance::messageReceived, &app, [&](const QString& payload) {
         for (QWindow* w : app.topLevelWindows()) {
             w->show();
@@ -223,7 +261,12 @@ int main(int argc, char* argv[]) {
             w->requestActivate();
         }
         if (payload.startsWith(QStringLiteral("OPEN:"))) {
-            appController.openGalleryUrl(payload.mid(5));
+            const QString targetUrl = payload.mid(5);
+            if (security.isLocked()) {
+                pendingLockedUrl = targetUrl;
+            } else {
+                appController.openGalleryUrl(targetUrl);
+            }
         }
     });
 
@@ -231,25 +274,29 @@ int main(int argc, char* argv[]) {
     QTimer::singleShot(150, &app, [&]() {
         browse.ensureTabLoaded(appController.currentTab());
         if (!cliGalleryUrl.isEmpty()) {
-            appController.openGalleryUrl(cliGalleryUrl);
+            if (security.isLocked()) pendingLockedUrl = cliGalleryUrl;
+            else appController.openGalleryUrl(cliGalleryUrl);
         }
         if (cookieJar.isEhLoggedIn()) {
             appController.fetchEhProfileAndLimit();
         }
         blockRules.refreshBuiltInBlockedUsers();
         neuralUpscale.refreshGpus();
-        appController.checkClipboard();
+        imageCache.pruneDiskCacheAsync();
+        if (!security.isLocked()) appController.checkClipboard();
     });
 
     QObject::connect(&app, &QGuiApplication::applicationStateChanged, &app, [&](Qt::ApplicationState state) {
         const bool active = (state == Qt::ApplicationActive);
         security.setWindowActive(active);
-        if (active) appController.checkClipboard();
+        if (active && !security.isLocked()) appController.checkClipboard();
     });
 
     const int rc = app.exec();
     settings.flushPending();
     neuralUpscale.cancelAllJobs();
     neuralUpscale.clearDiskCache();
+    // Ensure detached QtConcurrent jobs finish before stack-allocated services & DB are destroyed
+    QThreadPool::globalInstance()->waitForDone(5000);
     return rc;
 }

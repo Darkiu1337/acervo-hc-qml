@@ -6,6 +6,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonParseError>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QUuid>
 
@@ -37,9 +39,12 @@ void BlockRuleService::load() {
 }
 
 void BlockRuleService::loadBuiltInFromJson(const QByteArray& json) {
+    QJsonParseError pe;
+    const auto doc = QJsonDocument::fromJson(json, &pe);
+    if (pe.error != QJsonParseError::NoError || !doc.isObject()) return;
+    const auto arr = doc.object().value(QStringLiteral("blockedUsers")).toArray();
     m_builtInUserIds.clear();
     m_builtInUserNames.clear();
-    const auto arr = QJsonDocument::fromJson(json).object().value(QStringLiteral("blockedUsers")).toArray();
     for (const auto& v : arr) {
         const auto o = v.toObject();
         const QString uid = o.value(QStringLiteral("userId")).toVariant().toString();
@@ -52,25 +57,49 @@ void BlockRuleService::loadBuiltInFromJson(const QByteArray& json) {
 void BlockRuleService::refreshBuiltInBlockedUsers() {
     if (!m_net) return;
     const QUrl url(QStringLiteral("https://raw.githubusercontent.com/Darkiu1337/acervo-hc/refs/heads/master/built_in_blocked_user.json"));
-    m_net->get(url, {}, [this](HttpResponse resp) {
-        if (!resp.ok() || resp.body.isEmpty()) return;
-        loadBuiltInFromJson(resp.body);
-        if (m_db) m_db->setConfig(QStringLiteral("builtInBlockedUser"), QString::fromUtf8(resp.body));
+    QPointer<BlockRuleService> self(this);
+    m_net->get(url, {}, [self](HttpResponse resp) {
+        if (!self || !resp.ok() || resp.body.isEmpty()) return;
+        QJsonParseError pe;
+        const auto doc = QJsonDocument::fromJson(resp.body, &pe);
+        if (pe.error != QJsonParseError::NoError || !doc.isObject() ||
+            !doc.object().contains(QStringLiteral("blockedUsers"))) {
+            return;
+        }
+        self->loadBuiltInFromJson(resp.body);
+        if (self->m_db) self->m_db->setConfig(QStringLiteral("builtInBlockedUser"), QString::fromUtf8(resp.body));
     });
 }
 
 bool BlockRuleService::matchValue(const QString& candidate, int pattern, const QString& expr) {
+    auto parseNum = [](const QString& s, bool* ok) -> double {
+        QString t = s.trimmed();
+        if (t.startsWith(QStringLiteral("Score "), Qt::CaseInsensitive)) t = t.mid(6).trimmed();
+        return t.toDouble(ok);
+    };
     switch (pattern) {
     case 0: // equal
         return candidate.compare(expr, Qt::CaseInsensitive) == 0;
-    case 10: // gt
-        return candidate.toDouble() > expr.toDouble();
-    case 20: // gte
-        return candidate.toDouble() >= expr.toDouble();
-    case 30: // st (<)
-        return candidate.toDouble() < expr.toDouble();
-    case 40: // ste (<=)
-        return candidate.toDouble() <= expr.toDouble();
+    case 10: { // gt
+        bool okC = false, okE = false;
+        const double cv = parseNum(candidate, &okC), ev = parseNum(expr, &okE);
+        return okC && okE && cv > ev;
+    }
+    case 20: { // gte
+        bool okC = false, okE = false;
+        const double cv = parseNum(candidate, &okC), ev = parseNum(expr, &okE);
+        return okC && okE && cv >= ev;
+    }
+    case 30: { // st (<)
+        bool okC = false, okE = false;
+        const double cv = parseNum(candidate, &okC), ev = parseNum(expr, &okE);
+        return okC && okE && cv < ev;
+    }
+    case 40: { // ste (<=)
+        bool okC = false, okE = false;
+        const double cv = parseNum(candidate, &okC), ev = parseNum(expr, &okE);
+        return okC && okE && cv <= ev;
+    }
     case 50: // like (contains)
         return candidate.contains(expr, Qt::CaseInsensitive);
     case 60: // notContain
@@ -86,13 +115,21 @@ bool BlockRuleService::matchValue(const QString& candidate, int pattern, const Q
 
 bool BlockRuleService::matchGalleryRule(const Gallery& g, const BlockRuleRow& r) {
     switch (r.attribute) {
-    case 0: // title
+    case 0: // title (De Morgan: for notContain, NEITHER title nor altTitle may contain expr)
+        if (r.pattern == 60) {
+            return matchValue(g.title, r.pattern, r.expression) &&
+                   (g.altTitle.isEmpty() || matchValue(g.altTitle, r.pattern, r.expression));
+        }
         return matchValue(g.title, r.pattern, r.expression) ||
                (!g.altTitle.isEmpty() && matchValue(g.altTitle, r.pattern, r.expression));
     case 10: { // tag
         if (r.pattern == 60) {
             for (const auto& t : g.tags) {
                 if (t.raw().contains(r.expression, Qt::CaseInsensitive)) return false;
+                if (!t.translatedKey.isEmpty() &&
+                    (t.translatedNs + QLatin1Char(':') + t.translatedKey).contains(r.expression, Qt::CaseInsensitive)) {
+                    return false;
+                }
             }
             return true;
         }

@@ -2,10 +2,12 @@
 #include "ImageCacheManager.h"
 
 #include <QImageReader>
+#include <QMutex>
 #include <QPointer>
 #include <QUrl>
 #include <QUrlQuery>
 #include <QtConcurrent>
+#include <memory>
 
 namespace acervo {
 
@@ -32,7 +34,18 @@ QImage applySplitHalf(const QImage& img, const QString& splitHalf) {
 
 class AsyncImageResponse : public QQuickImageResponse {
 public:
-    AsyncImageResponse(ImageCacheManager* cache, const QString& id, const QSize& requestedSize) {
+    struct SharedState {
+        QMutex mutex;
+        AsyncImageResponse* owner = nullptr;
+        bool cancelled = false;
+        QImage image;
+        QString error;
+    };
+
+    AsyncImageResponse(ImageCacheManager* cache, const QString& id, const QSize& requestedSize)
+        : m_state(std::make_shared<SharedState>()) {
+        m_state->owner = this;
+
         const QUrl fakeUrl(QStringLiteral("acervo://") + id);
         const QString kind = fakeUrl.host();
         const QUrlQuery q(fakeUrl);
@@ -40,8 +53,12 @@ public:
         if (kind == QLatin1String("file")) {
             const QString filePath = QUrl::fromPercentEncoding(q.queryItemValue(QStringLiteral("path"), QUrl::FullyEncoded).toUtf8());
             const QString split = q.queryItemValue(QStringLiteral("split"));
-            QPointer<AsyncImageResponse> guard(this);
-            (void)QtConcurrent::run([guard, filePath, split, requestedSize]() {
+            auto state = m_state;
+            (void)QtConcurrent::run([state, filePath, split, requestedSize]() {
+                {
+                    QMutexLocker lock(&state->mutex);
+                    if (state->cancelled || !state->owner) return;
+                }
                 QImageReader reader(filePath);
                 reader.setDecideFormatFromContent(true);
                 reader.setAutoTransform(true);
@@ -52,12 +69,7 @@ public:
                     }
                 }
                 QImage img = applySplitHalf(reader.read(), split);
-                QMetaObject::invokeMethod(guard, [guard, img]() {
-                    if (!guard) return;
-                    guard->m_image = img;
-                    if (img.isNull()) guard->m_error = QStringLiteral("Falha ao decodificar imagem local");
-                    emit guard->finished();
-                }, Qt::QueuedConnection);
+                completeShared(state, std::move(img), img.isNull() ? QStringLiteral("Falha ao decodificar imagem local") : QString());
             });
             return;
         }
@@ -72,44 +84,85 @@ public:
         const int sh = q.queryItemValue(QStringLiteral("h")).toInt();
 
         if (!cache || netUrl.isEmpty()) {
-            m_error = QStringLiteral("URL de imagem inválida");
+            m_state->error = QStringLiteral("URL de imagem inválida");
             QMetaObject::invokeMethod(this, &AsyncImageResponse::finished, Qt::QueuedConnection);
             return;
         }
 
-        QPointer<AsyncImageResponse> guard(this);
+        auto state = m_state;
+        QPointer<ImageCacheManager> cacheGuard(cache);
         const QSize decodeSize = (isSprite || !split.isEmpty()) ? QSize() : requestedSize;
         QMetaObject::invokeMethod(
             cache,
-            [cache, guard, netUrl, src, decodeSize, isSprite, sx, sy, sw, sh, split]() {
-                if (!guard) return;
-                cache->fetchImage(netUrl, src, [guard, isSprite, sx, sy, sw, sh, split](const QImage& img, const QString&) {
-                    if (!guard) return;
+            [cacheGuard, state, netUrl, src, decodeSize, isSprite, sx, sy, sw, sh, split]() {
+                {
+                    QMutexLocker lock(&state->mutex);
+                    if (state->cancelled || !state->owner) return;
+                }
+                if (!cacheGuard) {
+                    completeShared(state, QImage(), QStringLiteral("Cache indisponível"));
+                    return;
+                }
+                cacheGuard->fetchImage(netUrl, src, [state, isSprite, sx, sy, sw, sh, split](const QImage& img, const QString&) {
+                    {
+                        QMutexLocker lock(&state->mutex);
+                        if (state->cancelled || !state->owner) return;
+                    }
                     if (img.isNull()) {
-                        guard->m_error = QStringLiteral("Erro ao carregar imagem");
-                        emit guard->finished();
+                        completeShared(state, QImage(), QStringLiteral("Erro ao carregar imagem"));
                         return;
                     }
+                    QImage finalImg;
                     if (isSprite && sw > 0 && sh > 0) {
-                        guard->m_image = img.copy(sx, sy, qMin(sw, img.width() - sx), qMin(sh, img.height() - sy));
+                        if (sx >= 0 && sy >= 0 && sx < img.width() && sy < img.height()) {
+                            finalImg = img.copy(sx, sy, qMin(sw, img.width() - sx), qMin(sh, img.height() - sy));
+                        }
+                        if (finalImg.isNull()) {
+                            completeShared(state, QImage(), QStringLiteral("Recorte de sprite fora dos limites"));
+                            return;
+                        }
                     } else {
-                        guard->m_image = applySplitHalf(img, split);
+                        finalImg = applySplitHalf(img, split);
                     }
-                    emit guard->finished();
+                    completeShared(state, std::move(finalImg), QString());
                 }, decodeSize);
             },
             Qt::QueuedConnection);
     }
 
-    QQuickTextureFactory* textureFactory() const override {
-        return QQuickTextureFactory::textureFactoryForImage(m_image);
+    ~AsyncImageResponse() override {
+        QMutexLocker lock(&m_state->mutex);
+        m_state->cancelled = true;
+        m_state->owner = nullptr;
     }
 
-    QString errorString() const override { return m_error; }
+    void cancel() override {
+        QMutexLocker lock(&m_state->mutex);
+        m_state->cancelled = true;
+    }
+
+    QQuickTextureFactory* textureFactory() const override {
+        QMutexLocker lock(&m_state->mutex);
+        return QQuickTextureFactory::textureFactoryForImage(m_state->image);
+    }
+
+    QString errorString() const override {
+        QMutexLocker lock(&m_state->mutex);
+        return m_state->error;
+    }
 
 private:
-    QImage m_image;
-    QString m_error;
+    static void completeShared(const std::shared_ptr<SharedState>& state, QImage img, const QString& err) {
+        QMutexLocker lock(&state->mutex);
+        if (state->cancelled || !state->owner) return;
+        state->image = std::move(img);
+        state->error = err;
+        AsyncImageResponse* target = state->owner;
+        // Signal queued to target's thread while lock prevents concurrent ~AsyncImageResponse from completing
+        QMetaObject::invokeMethod(target, &AsyncImageResponse::finished, Qt::QueuedConnection);
+    }
+
+    std::shared_ptr<SharedState> m_state;
 };
 
 } // namespace

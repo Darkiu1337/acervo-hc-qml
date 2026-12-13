@@ -216,7 +216,7 @@ DialogShell {
             ColumnLayout {
                 spacing: 4
                 Text { text: "Nota mínima (1 = qualquer)"; color: Theme.fgMuted; font.family: Theme.fontSans; font.pixelSize: 11 }
-                AppSpinBox { id: minRatingSpin; from: 1; to: 5; value: 1; suffix: " ★" }
+                AppSpinBox { id: minRatingSpin; controlled: false; from: 1; to: 5; value: 1; suffix: " ★" }
             }
             Item { Layout.fillWidth: true }
         }
@@ -226,11 +226,13 @@ DialogShell {
             spacing: 6
             AppToggle {
                 id: expungedCheck
+                controlled: false
                 Layout.fillWidth: true
                 text: "Incluir galerias removidas (Expunged)"
             }
             AppToggle {
                 id: torrentsCheck
+                controlled: false
                 Layout.fillWidth: true
                 text: "Somente galerias com torrents"
             }

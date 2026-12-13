@@ -201,9 +201,11 @@ private:
         int currentPage = 0;
         QString error;
         int emptySkips = 0;
+        quint64 requestGen = 0;
     };
 
     struct SearchTabState {
+        quint64 id = 0;
         QString title = QStringLiteral("Busca");
         SearchConfig config;
         QList<Gallery> items;
@@ -263,6 +265,7 @@ private:
 
     QList<SearchTabState> m_searchTabs;
     int m_activeSearchTab = 0;
+    quint64 m_nextSearchTabId = 1;
 
     XlecxFilter m_xlecxFilter;
     QVariantList m_xlecxTags;

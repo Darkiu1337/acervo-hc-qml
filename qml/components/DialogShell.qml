@@ -19,13 +19,27 @@ Item {
 
     Behavior on opacity { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
 
+    Shortcut {
+        sequence: "Escape"
+        enabled: shell.open && !Security.locked
+        onActivated: { shell.open = false; shell.closed() }
+    }
+
     Rectangle {
         anchors.fill: parent
         color: Theme.scrim
         MouseArea {
             anchors.fill: parent
             enabled: shell.open
-            onClicked: { shell.open = false; shell.closed() }
+            hoverEnabled: true
+            acceptedButtons: Qt.AllButtons
+            onWheel: function(w) { w.accepted = true }
+            onClicked: function(m) {
+                if (m.button === Qt.LeftButton) {
+                    shell.open = false
+                    shell.closed()
+                }
+            }
         }
     }
 
@@ -41,7 +55,12 @@ Item {
 
         Behavior on scale { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
 
-        MouseArea { anchors.fill: parent }
+        MouseArea {
+            anchors.fill: parent
+            hoverEnabled: true
+            acceptedButtons: Qt.AllButtons
+            onWheel: function(w) { w.accepted = true }
+        }
 
         ColumnLayout {
             anchors.fill: parent

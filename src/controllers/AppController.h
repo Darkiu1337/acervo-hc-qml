@@ -25,6 +25,7 @@ class AppController : public QObject {
     Q_PROPERTY(QVariantMap imageLimitInfo READ imageLimitInfo NOTIFY imageLimitChanged)
     Q_PROPERTY(QString clipboardUrlPrompt READ clipboardUrlPrompt NOTIFY clipboardPromptChanged)
     Q_PROPERTY(QString appVersion READ appVersion CONSTANT)
+    Q_PROPERTY(qint64 imageCacheBytes READ imageCacheBytes NOTIFY imageCacheChanged)
 
 public:
     explicit AppController(SettingsManager* settings, OmarchyTheme* theme, I18n* i18n,
@@ -80,6 +81,7 @@ signals:
     void currentTabChanged();
     void imageLimitChanged();
     void clipboardPromptChanged();
+    void imageCacheChanged();
     void toastTriggered(const QString& message, const QString& kind);
 
 private:

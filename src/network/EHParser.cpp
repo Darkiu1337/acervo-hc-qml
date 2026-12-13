@@ -10,42 +10,38 @@ namespace acervo {
 
 QString EHParser::unescapeHtml(const QString& input) {
     if (!input.contains(QLatin1Char('&'))) return input;
-    QString out = input;
-    out.replace(QStringLiteral("&amp;"), QStringLiteral("&"));
-    out.replace(QStringLiteral("&lt;"), QStringLiteral("<"));
-    out.replace(QStringLiteral("&gt;"), QStringLiteral(">"));
-    out.replace(QStringLiteral("&quot;"), QStringLiteral("\""));
-    out.replace(QStringLiteral("&#039;"), QStringLiteral("'"));
-    out.replace(QStringLiteral("&#39;"), QStringLiteral("'"));
-    out.replace(QStringLiteral("&apos;"), QStringLiteral("'"));
-    out.replace(QStringLiteral("&nbsp;"), QStringLiteral(" "));
 
-    static const QRegularExpression decRe(QStringLiteral(R"(&#(\d+);)"));
+    static const QRegularExpression entityRe(
+        QStringLiteral(R"(&(amp|lt|gt|quot|apos|nbsp|#(\d+)|#x([0-9a-fA-F]+));)"));
     QString res;
+    res.reserve(input.size());
     int last = 0;
-    auto it = decRe.globalMatch(out);
+    auto it = entityRe.globalMatch(input);
     while (it.hasNext()) {
         const auto m = it.next();
-        res += out.mid(last, m.capturedStart() - last);
-        res += QChar(m.captured(1).toUInt());
+        res += input.mid(last, m.capturedStart() - last);
+        const QString name = m.captured(1);
+        if (name == QLatin1String("amp")) res += QLatin1Char('&');
+        else if (name == QLatin1String("lt")) res += QLatin1Char('<');
+        else if (name == QLatin1String("gt")) res += QLatin1Char('>');
+        else if (name == QLatin1String("quot")) res += QLatin1Char('"');
+        else if (name == QLatin1String("apos")) res += QLatin1Char('\'');
+        else if (name == QLatin1String("nbsp")) res += QLatin1Char(' ');
+        else {
+            bool ok = false;
+            char32_t cp = 0;
+            if (!m.captured(2).isEmpty()) cp = m.captured(2).toUInt(&ok, 10);
+            else if (!m.captured(3).isEmpty()) cp = m.captured(3).toUInt(&ok, 16);
+            if (ok && cp > 0 && cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF)) {
+                res += QString::fromUcs4(&cp, 1);
+            } else {
+                res += m.captured(0);
+            }
+        }
         last = m.capturedEnd();
     }
-    res += out.mid(last);
-
-    static const QRegularExpression hexRe(QStringLiteral(R"(&#x([0-9a-fA-F]+);)"));
-    QString res2;
-    last = 0;
-    auto hit = hexRe.globalMatch(res);
-    while (hit.hasNext()) {
-        const auto m = hit.next();
-        res2 += res.mid(last, m.capturedStart() - last);
-        bool ok = false;
-        const uint cp = m.captured(1).toUInt(&ok, 16);
-        if (ok) res2 += QChar(cp);
-        last = m.capturedEnd();
-    }
-    res2 += res.mid(last);
-    return res2;
+    res += input.mid(last);
+    return res;
 }
 
 QString EHParser::stripTags(const QString& html) {
@@ -59,7 +55,7 @@ QString EHParser::stripTags(const QString& html) {
 
 QString EHParser::detectSiteError(int statusCode, const QString& html) {
     if (statusCode == 403) return QStringLiteral("Cloudflare / HTTP 403 bloqueou a requisição");
-    if (html.trimmed().isEmpty()) {
+    if (html.trimmed().isEmpty() || html.startsWith(QStringLiteral("GIF87a")) || html.startsWith(QStringLiteral("GIF89a"))) {
         return QStringLiteral("Resposta vazia (Sad Panda / ExHentai requer login e cookie igneous válido)");
     }
     if (html.startsWith(QStringLiteral("Your IP address")) || html.startsWith(QStringLiteral("This IP address"))) {
@@ -162,7 +158,7 @@ GalleryPageResult EHParser::parseGalleryList(const QString& html, bool isEx, boo
         static const QRegularExpression titleRe(QStringLiteral(R"(class="gl4t[^"]*"[^>]*>([\s\S]*?)</div>)"));
         static const QRegularExpression imgRe(QStringLiteral(R"re(<img[^>]*\b(?:data-src|src)="([^"]+)"[^>]*>)re"));
         static const QRegularExpression catRe(QStringLiteral(R"(class="cs [^"]*"[^>]*>([^<]+)<)"));
-        static const QRegularExpression pagesRe(QStringLiteral(R"((\d+)\s+pages)"));
+        static const QRegularExpression pagesRe(QStringLiteral(R"((\d+)\s+pages?)"));
         static const QRegularExpression irRe(QStringLiteral(R"re(class="(ir[^"]*)"\s*style="([^"]+)")re"));
         static const QRegularExpression timeRe(QStringLiteral(R"(id="posted_\d+"[^>]*>([^<]+)<)"));
 
@@ -201,7 +197,7 @@ GalleryPageResult EHParser::parseGalleryList(const QString& html, bool isEx, boo
     static const QRegularExpression imgDataSrcRe(QStringLiteral(R"re(<img[^>]*\bdata-src="([^"]+)")re"));
     static const QRegularExpression imgSrcRe(QStringLiteral(R"re(<img[^>]*\bsrc="([^"]+)")re"));
     static const QRegularExpression imgStyleRe(QStringLiteral(R"(style="height:(\d+)px;width:(\d+)px")"));
-    static const QRegularExpression pagesRe(QStringLiteral(R"(<div>(\d+)\s+pages</div>)"));
+    static const QRegularExpression pagesRe(QStringLiteral(R"(<div>(\d+)\s+pages?</div>)"));
     static const QRegularExpression irRe(QStringLiteral(R"re(class="(ir[^"]*)"\s*style="([^"]+)")re"));
     static const QRegularExpression uploaderRe(QStringLiteral(R"(href="https://e[-x]hentai\.org/uploader/[^"]+"[^>]*>([^<]+)</a>)"));
     static const QRegularExpression postedRe(QStringLiteral(R"(id="posted_\d+"([^>]*)>([\s\S]*?)</div>)"));
@@ -319,7 +315,7 @@ QList<GalleryThumbnail> EHParser::parseThumbnails(const QString& html, qint64 gi
     static const QRegularExpression anchorRe(QStringLiteral(R"re(<a\s+href="([^"]+)"[^>]*>([\s\S]*?)</a>)re"));
     static const QRegularExpression orghashRe(QStringLiteral(R"re(data-orghash="([^"]+)")re"));
     static const QRegularExpression urlRe(QStringLiteral(R"(url\(([^)]+)\))"));
-    static const QRegularExpression offsetRe(QStringLiteral(R"(\)\s*-(\d+)px\s+(?:-(\d+)px|0))"));
+    static const QRegularExpression offsetRe(QStringLiteral(R"(\)\s*(?:-(\d+)px|0(?:px)?)\s+(?:-(\d+)px|0(?:px)?))"));
     static const QRegularExpression widthRe(QStringLiteral(R"(width:(\d+)px)"));
     static const QRegularExpression heightRe(QStringLiteral(R"(height:(\d+)px)"));
     static const QRegularExpression imgSrcRe(QStringLiteral(R"re(<img[^>]*src="([^"]+)")re"));
@@ -397,6 +393,9 @@ std::optional<GalleryDetail> EHParser::parseDetailPage(const QString& html, bool
     if (const auto m = gidRe.match(html); m.hasMatch()) d.gallery.gid = m.captured(1).toLongLong();
     if (const auto m = tokenRe.match(html); m.hasMatch()) d.gallery.token = m.captured(1);
     if (const auto m = apiKeyRe.match(html); m.hasMatch()) d.apiKey = m.captured(1);
+    if (d.gallery.gid <= 0 || d.gallery.token.isEmpty()) {
+        return std::nullopt;
+    }
 
     const QString host = isEx ? QStringLiteral("https://exhentai.org") : QStringLiteral("https://e-hentai.org");
     d.gallery.galleryUrl = QStringLiteral("%1/g/%2/%3/").arg(host).arg(d.gallery.gid).arg(d.gallery.token);
@@ -416,9 +415,17 @@ std::optional<GalleryDetail> EHParser::parseDetailPage(const QString& html, bool
     static const QRegularExpression catRe(QStringLiteral(R"(id="gdc"[\s\S]*?<div[^>]*>([^<]+)</div>)"));
     if (const auto m = catRe.match(html); m.hasMatch()) d.gallery.category = m.captured(1).trimmed();
 
-    // Uploader
-    static const QRegularExpression gdnRe(QStringLiteral(R"(id="gdn"[\s\S]*?<a[^>]*>([^<]+)</a>)"));
-    if (const auto m = gdnRe.match(html); m.hasMatch()) d.gallery.uploader = unescapeHtml(m.captured(1).trimmed());
+    // Uploader (scoped to #gdn container so Disowned galleries don't capture later links)
+    static const QRegularExpression gdnBlockRe(QStringLiteral(R"(id="gdn"[^>]*>([\s\S]*?)</div>)"));
+    if (const auto bm = gdnBlockRe.match(html); bm.hasMatch()) {
+        static const QRegularExpression gdnLinkRe(QStringLiteral(R"(<a[^>]*>([^<]+)</a>)"));
+        if (const auto lm = gdnLinkRe.match(bm.captured(1)); lm.hasMatch()) {
+            d.gallery.uploader = unescapeHtml(lm.captured(1).trimmed());
+        } else {
+            const QString plain = stripTags(bm.captured(1));
+            if (!plain.isEmpty()) d.gallery.uploader = plain;
+        }
+    }
 
     // Info rows in #gdd
     static const QRegularExpression postedRe(QStringLiteral(R"(Posted:</td><td class="gdt2">([^<]+)<)"));
@@ -438,7 +445,7 @@ std::optional<GalleryDetail> EHParser::parseDetailPage(const QString& html, bool
     static const QRegularExpression sizeRe(QStringLiteral(R"(File Size:</td><td class="gdt2">([^<]+)<)"));
     if (const auto m = sizeRe.match(html); m.hasMatch()) d.size = m.captured(1).trimmed();
 
-    static const QRegularExpression lenRe(QStringLiteral(R"(Length:</td><td class="gdt2">(\d+)\s+pages)"));
+    static const QRegularExpression lenRe(QStringLiteral(R"(Length:</td><td class="gdt2">(\d+)\s+pages?)"));
     if (const auto m = lenRe.match(html); m.hasMatch()) d.gallery.pageCount = m.captured(1).toInt();
 
     static const QRegularExpression favCntRe(QStringLiteral(R"(id="favcount">([^<]+)<)"));
@@ -449,11 +456,14 @@ std::optional<GalleryDetail> EHParser::parseDetailPage(const QString& html, bool
         else d.favoriteCount = s.split(QLatin1Char(' ')).first().toInt();
     }
 
-    // Favorite status
-    static const QRegularExpression favSlotRe(QStringLiteral(R"(id="fav"[\s\S]*?background-position:0px -(\d+)px)"));
-    if (const auto m = favSlotRe.match(html); m.hasMatch()) {
-        d.gallery.favoriteTagIndex = (m.captured(1).toInt() - 2) / 19;
-        d.gallery.isFavorite = (d.gallery.favoriteTagIndex >= 0 && d.gallery.favoriteTagIndex < 10);
+    // Favorite status (scoped strictly to #fav block)
+    static const QRegularExpression favBlockRe(QStringLiteral(R"(id="fav"[^>]*>([\s\S]{0,600}?)</a>)"));
+    if (const auto fbm = favBlockRe.match(html); fbm.hasMatch()) {
+        static const QRegularExpression favPosRe(QStringLiteral(R"(background-position:0px -(\d+)px)"));
+        if (const auto pm = favPosRe.match(fbm.captured(1)); pm.hasMatch()) {
+            d.gallery.favoriteTagIndex = (pm.captured(1).toInt() - 2) / 19;
+            d.gallery.isFavorite = (d.gallery.favoriteTagIndex >= 0 && d.gallery.favoriteTagIndex < 10);
+        }
     }
     static const QRegularExpression favLinkRe(QStringLiteral(R"(id="favoritelink"[^>]*>([^<]+)<)"));
     if (const auto m = favLinkRe.match(html); m.hasMatch() && d.gallery.isFavorite) {
@@ -492,7 +502,9 @@ std::optional<GalleryDetail> EHParser::parseDetailPage(const QString& html, bool
     // Tags (#taglist)
     const int tagStart = html.indexOf(QStringLiteral("id=\"taglist\""));
     if (tagStart >= 0) {
-        const int tagEnd = html.indexOf(QStringLiteral("</div>"), html.indexOf(QStringLiteral("</table>"), tagStart));
+        const int tableEnd = html.indexOf(QStringLiteral("</table>"), tagStart);
+        const int tagEnd = (tableEnd >= 0) ? html.indexOf(QStringLiteral("</div>"), tableEnd)
+                                           : html.indexOf(QStringLiteral("</div>"), tagStart);
         const QString tagHtml = html.mid(tagStart, (tagEnd > tagStart ? tagEnd : html.size()) - tagStart);
         static const QRegularExpression tagDivRe(QStringLiteral(R"re(<div id="td_([^"]+)" class="(gt[lw]?)"[^>]*><a[^>]*class="([^"]*)"[^>]*>([^<]+)</a>)re"));
         auto tit = tagDivRe.globalMatch(tagHtml);

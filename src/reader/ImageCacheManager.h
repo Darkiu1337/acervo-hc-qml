@@ -6,7 +6,9 @@
 #include <QImage>
 #include <QMutex>
 #include <QObject>
+#include <QSet>
 #include <QString>
+#include <atomic>
 #include <functional>
 
 namespace acervo {
@@ -17,6 +19,7 @@ class ImageCacheManager : public QObject {
     Q_OBJECT
 public:
     explicit ImageCacheManager(NetworkClient* net, QObject* parent = nullptr);
+    ~ImageCacheManager() override;
 
     static QString normalizeImageUrl(const QString& url);
     QString diskPathForUrl(const QString& url) const;
@@ -34,12 +37,18 @@ public:
     void evictUrl(const QString& url);
     Q_INVOKABLE void clearDiskCache();
     Q_INVOKABLE qint64 diskCacheBytes() const;
+    void pruneDiskCacheAsync(qint64 maxBytes = 512LL * 1024 * 1024);
+
+signals:
+    void diskCacheChanged();
 
 private:
     NetworkClient* m_net = nullptr;
     mutable QMutex m_memMutex;
     QCache<QString, QImage> m_memCache; // cost in KB, max 256*1024 KB
+    QHash<QString, QSet<QString>> m_memKeysByNorm;
     QHash<QString, QList<std::function<void(bool, const QString&, const QString&)>>> m_inflight;
+    std::atomic<bool> m_shuttingDown{false};
 };
 
 } // namespace acervo

@@ -6,6 +6,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPointer>
 #include <QUrlQuery>
 
 namespace acervo {
@@ -171,8 +172,15 @@ void EHClient::fetchWatched(const SearchConfig& config, const QString& nextGid, 
 
 void EHClient::fetchDetail(const QString& galleryUrl, int thumbPage, bool showAllComments, bool bypassCache,
                            std::function<void(std::optional<GalleryDetail>, QString error)> cb) {
+    fetchDetailInternal(galleryUrl, thumbPage, showAllComments, bypassCache, true, std::move(cb));
+}
+
+void EHClient::fetchDetailInternal(const QString& galleryUrl, int thumbPage, bool showAllComments,
+                                   bool bypassCache, bool allowExFallback,
+                                   std::function<void(std::optional<GalleryDetail>, QString error)> cb) {
     QString effectiveUrl = galleryUrl;
-    if (m_settings && m_settings->redirect2Eh() && effectiveUrl.contains(QStringLiteral("exhentai.org")) && !isEx()) {
+    if (allowExFallback && m_settings && m_settings->redirect2Eh() &&
+        effectiveUrl.contains(QStringLiteral("exhentai.org")) && !isEx()) {
         effectiveUrl.replace(QStringLiteral("exhentai.org"), QStringLiteral("e-hentai.org"));
     }
 
@@ -187,21 +195,32 @@ void EHClient::fetchDetail(const QString& galleryUrl, int thumbPage, bool showAl
     opts.allowDomainFronting = true;
     opts.useCache = !bypassCache;
     opts.cacheTtlSeconds = 1800;
+    opts.cacheValidator = [](const HttpResponse& r) {
+        if (r.body.startsWith("GIF87a") || r.body.startsWith("GIF89a")) return false;
+        return EHParser::detectSiteError(r.statusCode, QString::fromUtf8(r.body)).isEmpty();
+    };
 
     const bool ex = url.host().contains(QStringLiteral("exhentai"));
-    m_net->get(url, opts, [this, effectiveUrl, thumbPage, showAllComments, ex, cb = std::move(cb)](HttpResponse resp) mutable {
+    QPointer<EHClient> self(this);
+    m_net->get(url, opts, [self, effectiveUrl, thumbPage, showAllComments, allowExFallback, ex, cb = std::move(cb)](HttpResponse resp) mutable {
+        if (!self) return;
         if (!resp.errorString.isEmpty()) {
             cb(std::nullopt, resp.errorString);
+            return;
+        }
+        if (resp.body.startsWith("GIF87a") || resp.body.startsWith("GIF89a")) {
+            cb(std::nullopt, QStringLiteral("Sad Panda — acesso negado ao ExHentai (verifique o cookie igneous)"));
             return;
         }
         const QString html = QString::fromUtf8(resp.body);
         const QString siteErr = EHParser::detectSiteError(resp.statusCode, html);
         if (!siteErr.isEmpty()) {
-            // Auto fallback EH -> EX when logged in with igneous and EH returned 404/removed
-            if (!ex && resp.statusCode == 404 && m_cookies && m_cookies->isEhLoggedIn() && m_cookies->hasIgneous()) {
+            // Auto fallback EH -> EX at most once when logged in with igneous and EH returned 404/removed
+            if (allowExFallback && !ex && resp.statusCode == 404 && self->m_cookies &&
+                self->m_cookies->isEhLoggedIn() && self->m_cookies->hasIgneous()) {
                 QString exUrl = effectiveUrl;
                 exUrl.replace(QStringLiteral("e-hentai.org"), QStringLiteral("exhentai.org"));
-                fetchDetail(exUrl, thumbPage, showAllComments, true, std::move(cb));
+                self->fetchDetailInternal(exUrl, thumbPage, showAllComments, true, false, std::move(cb));
                 return;
             }
             cb(std::nullopt, siteErr);
@@ -230,7 +249,12 @@ void EHClient::fetchImagePage(const QString& imagePageUrl, const QString& reload
     opts.allowDomainFronting = true;
     opts.useCache = !bypassCache && reloadKey.isEmpty();
     opts.ignoreCacheQueryParams = true;
-    opts.cacheTtlSeconds = 3600;
+    opts.cacheTtlSeconds = 300;
+    opts.cacheValidator = [](const HttpResponse& r) {
+        if (r.body.startsWith("GIF87a") || r.body.startsWith("GIF89a")) return false;
+        const QString h = QString::fromUtf8(r.body);
+        return EHParser::detectSiteError(r.statusCode, h).isEmpty() && !h.contains(QStringLiteral("/509"));
+    };
 
     m_net->get(url, opts, [cb = std::move(cb)](HttpResponse resp) {
         if (!resp.errorString.isEmpty()) {
@@ -563,14 +587,16 @@ void EHClient::fetchProfile(std::function<void(EHProfileInfo, QString error)> cb
     RequestOptions opts;
     opts.useEhCookies = true;
     opts.allowDomainFronting = true;
-    m_net->get(url, opts, [this, cb = std::move(cb)](HttpResponse resp) {
+    QPointer<EHClient> self(this);
+    m_net->get(url, opts, [self, cb = std::move(cb)](HttpResponse resp) {
+        if (!self) return;
         if (!resp.ok()) {
-            cb({}, resp.errorString);
+            cb({}, resp.errorMessage());
             return;
         }
         auto info = EHParser::parseProfile(QString::fromUtf8(resp.body));
-        if (info.loggedIn && m_cookies) {
-            m_cookies->setEhProfile(info.userName, info.avatarUrl);
+        if (info.loggedIn && self->m_cookies) {
+            self->m_cookies->setEhProfile(info.userName, info.avatarUrl);
         }
         cb(std::move(info), {});
     });
@@ -582,7 +608,7 @@ void EHClient::fetchImageLimit(std::function<void(EHImageLimitInfo, QString erro
     opts.allowDomainFronting = true;
     m_net->get(QUrl(QStringLiteral("https://e-hentai.org/home.php")), opts, [cb = std::move(cb)](HttpResponse resp) {
         if (!resp.ok()) {
-            cb({}, resp.errorString);
+            cb({}, resp.errorMessage());
             return;
         }
         cb(EHParser::parseHomeImageLimit(QString::fromUtf8(resp.body)), {});
@@ -598,7 +624,7 @@ void EHClient::resetImageLimit(std::function<void(bool ok, QString error)> cb) {
     m_net->postForm(QUrl(QStringLiteral("https://e-hentai.org/home.php")),
                     form.toString(QUrl::FullyEncoded).toUtf8(), opts,
                     [cb = std::move(cb)](HttpResponse resp) {
-                        cb(resp.ok(), resp.errorString);
+                        cb(resp.ok(), resp.ok() ? QString() : resp.errorMessage());
                     });
 }
 
@@ -613,7 +639,9 @@ void EHClient::refreshIgneous(std::function<void(bool ok, QString error)> cb) {
     opts.headers.insert(QStringLiteral("Cookie"),
                         QStringLiteral("ipb_member_id=%1; ipb_pass_hash=%2")
                             .arg(m_cookies->ehMemberId(), m_cookies->ehPassHash()));
-    m_net->get(QUrl(QStringLiteral("https://exhentai.org/")), opts, [this, cb = std::move(cb)](HttpResponse resp) {
+    QPointer<EHClient> self(this);
+    m_net->get(QUrl(QStringLiteral("https://exhentai.org/")), opts, [self, cb = std::move(cb)](HttpResponse resp) {
+        if (!self) return;
         QString igneous;
         for (const auto& c : resp.setCookies) {
             if (c.name() == "igneous") {
@@ -625,7 +653,7 @@ void EHClient::refreshIgneous(std::function<void(bool ok, QString error)> cb) {
             cb(false, QStringLiteral("Sad Panda — esta conta não possui acesso ao ExHentai ou igneous expirou"));
             return;
         }
-        m_cookies->setEhCookie(QStringLiteral("igneous"), igneous);
+        self->m_cookies->setEhCookie(QStringLiteral("igneous"), igneous);
         cb(true, {});
     });
 }
@@ -642,17 +670,20 @@ void EHClient::loginWithPassword(const QString& username, const QString& passwor
 
     RequestOptions opts;
     opts.useEhCookies = true;
-    opts.allowDomainFronting = true;
+    // Do not auto-follow 302 so Set-Cookie headers on the login redirect are captured
+    opts.followRedirects = false;
+    opts.allowDomainFronting = false;
+    QPointer<EHClient> self(this);
     m_net->postForm(QUrl(QStringLiteral("https://forums.e-hentai.org/index.php?act=Login&CODE=01")),
                     form.toString(QUrl::FullyEncoded).toUtf8(), opts,
-                    [this, cb = std::move(cb)](HttpResponse resp) {
+                    [self, cb = std::move(cb)](HttpResponse resp) {
+                        if (!self) return;
                         if (!resp.errorString.isEmpty()) {
                             cb(false, resp.errorString);
                             return;
                         }
-                        if (m_cookies && m_cookies->isEhLoggedIn()) {
-                            fetchProfile([](EHProfileInfo, QString) {});
-                            fetchImageLimit([](EHImageLimitInfo, QString) {});
+                        if (self->m_cookies && self->m_cookies->isEhLoggedIn()) {
+                            self->fetchProfile([](EHProfileInfo, QString) {});
                             cb(true, {});
                             return;
                         }

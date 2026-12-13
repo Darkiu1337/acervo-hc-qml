@@ -27,7 +27,7 @@ Item {
             raw = Math.max(from, Math.min(to, raw))
         }
         if (Math.abs(raw - value) > 1e-6) {
-            value = raw
+            // Emit moved without imperatively assigning `value = raw`, preserving external QML bindings (e.g. Reader.currentPage)
             moved(raw)
         }
     }

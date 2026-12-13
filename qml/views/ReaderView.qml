@@ -90,6 +90,7 @@ FocusScope {
     onVisibleChanged: {
         if (visible) {
             forceActiveFocus()
+            clockText = Qt.formatTime(new Date(), "hh:mm")
             hudVisible = false
             drawerOpen = false
             jumpPromptOpen = false
@@ -212,6 +213,7 @@ FocusScope {
         function onCurrentPageChanged() {
             beginPageTransition(Reader.currentSlot)
             resetPanForNewPage()
+            fitWidthFlick.contentY = 0
             if (Reader.isVertical && verticalList.currentIndex !== Reader.currentSlot) {
                 verticalList.positionViewAtIndex(Reader.currentSlot, ListView.Beginning)
             } else if (Reader.isHorizontalList && horizList.currentIndex !== Reader.currentSlot) {
@@ -267,6 +269,7 @@ FocusScope {
     }
 
     Keys.onPressed: function(event) {
+        if (Security.locked || Security.blurred) return
         if (jumpPromptOpen) {
             if (event.key === Qt.Key_Escape) { jumpPromptOpen = false; event.accepted = true }
             return
@@ -358,7 +361,8 @@ FocusScope {
                 id: fitWidthImg
                 width: fitWidthFlick.width
                 height: implicitHeight > 0 && implicitWidth > 0 ? width * (implicitHeight / implicitWidth) : fitWidthFlick.height
-                source: readerRoot.activeSlot && readerRoot.activeSlot.imageUrl ? readerRoot.activeSlot.imageUrl : ""
+                source: (pagedStage.visible && fitWidthFlick.visible && readerRoot.activeSlot && readerRoot.activeSlot.imageUrl)
+                        ? readerRoot.activeSlot.imageUrl : ""
                 fillMode: Image.PreserveAspectFit
                 asynchronous: true; smooth: true; mipmap: true; cache: false
             }
@@ -440,7 +444,8 @@ FocusScope {
                     id: singleImg
                     visible: !Reader.isDoubleColumn || !readerRoot.activeSlot || (readerRoot.activeSlot.secondPageIndex === undefined || readerRoot.activeSlot.secondPageIndex < 0)
                     anchors.fill: parent
-                    source: readerRoot.activeSlot && readerRoot.activeSlot.imageUrl ? readerRoot.activeSlot.imageUrl : ""
+                    source: (pagedStage.visible && zoomCanvas.visible && visible && readerRoot.activeSlot && readerRoot.activeSlot.imageUrl)
+                            ? readerRoot.activeSlot.imageUrl : ""
                     fillMode: Image.PreserveAspectFit
                     asynchronous: true; smooth: true; mipmap: true; cache: true
                     onStatusChanged: {
@@ -461,38 +466,49 @@ FocusScope {
                 }
 
                 Row {
+                    id: dblRow
                     visible: Reader.isDoubleColumn && readerRoot.activeSlot && readerRoot.activeSlot.secondPageIndex !== undefined && readerRoot.activeSlot.secondPageIndex >= 0
                     anchors.fill: parent
                     layoutDirection: Reader.isRtl ? Qt.RightToLeft : Qt.LeftToRight
                     spacing: Settings.imageSpace
 
+                    function checkDoubleReady() {
+                        if (!visible) return
+                        var ok1 = (dblImg1.status === Image.Ready && dblImg1.source.toString().length > 0)
+                        var ok2 = (dblImg2.source.toString().length === 0 || dblImg2.status === Image.Ready || dblImg2.status === Image.Error)
+                        if (ok1 && ok2) {
+                            readerRoot.commitIncomingReady()
+                        } else if (dblImg1.status === Image.Error && readerRoot.awaitingTurnImage) {
+                            readerRoot.awaitingTurnImage = false
+                            readerRoot.outgoingUrl = ""
+                            readerRoot.outOpacity = 0.0
+                            readerRoot.inOpacity = 1.0
+                        }
+                    }
+
                     Image {
                         id: dblImg1
                         width: (parent.width - parent.spacing) / 2
                         height: parent.height
-                        source: readerRoot.activeSlot && readerRoot.activeSlot.imageUrl ? readerRoot.activeSlot.imageUrl : ""
+                        source: (pagedStage.visible && zoomCanvas.visible && dblRow.visible && readerRoot.activeSlot && readerRoot.activeSlot.imageUrl)
+                                ? readerRoot.activeSlot.imageUrl : ""
                         fillMode: Image.PreserveAspectFit
                         horizontalAlignment: Reader.isRtl ? Image.AlignLeft : Image.AlignRight
                         asynchronous: true; smooth: true; mipmap: true; cache: true
-                        onStatusChanged: {
-                            if (parent.visible && status === Image.Ready) {
-                                readerRoot.commitIncomingReady()
-                            } else if (parent.visible && status === Image.Error && readerRoot.awaitingTurnImage) {
-                                readerRoot.awaitingTurnImage = false
-                                readerRoot.outgoingUrl = ""
-                                readerRoot.outOpacity = 0.0
-                                readerRoot.inOpacity = 1.0
-                            }
-                        }
+                        onStatusChanged: dblRow.checkDoubleReady()
+                        onSourceChanged: dblRow.checkDoubleReady()
                     }
                     Image {
                         id: dblImg2
                         width: (parent.width - parent.spacing) / 2
                         height: parent.height
-                        source: readerRoot.activeSlot && readerRoot.activeSlot.secondImageUrl ? readerRoot.activeSlot.secondImageUrl : ""
+                        source: (pagedStage.visible && zoomCanvas.visible && dblRow.visible && readerRoot.activeSlot && readerRoot.activeSlot.secondImageUrl)
+                                ? readerRoot.activeSlot.secondImageUrl : ""
                         fillMode: Image.PreserveAspectFit
                         horizontalAlignment: Reader.isRtl ? Image.AlignRight : Image.AlignLeft
                         asynchronous: true; smooth: true; mipmap: true; cache: true
+                        onStatusChanged: dblRow.checkDoubleReady()
+                        onSourceChanged: dblRow.checkDoubleReady()
                     }
                 }
             }
@@ -714,10 +730,21 @@ FocusScope {
                 }
                 onWheel: function(w) {
                     var delta = w.angleDelta.y * Settings.wheelScrollSpeed * 1.1
-                    horizList.contentX = Math.max(0, Math.min(Math.max(0, horizList.contentWidth - horizList.width), horizList.contentX - delta))
+                    var minX = horizList.originX
+                    var maxX = horizList.originX + Math.max(0, horizList.contentWidth - horizList.width)
+                    var dir = Reader.isRtl ? 1 : -1
+                    horizList.contentX = Math.max(minX, Math.min(maxX, horizList.contentX + dir * delta))
                     w.accepted = true
                 }
             }
+        }
+
+        onMovementEnded: syncHorizontalCurrent()
+        onContentXChanged: horizSyncDebounce.restart()
+        Timer { id: horizSyncDebounce; interval: 180; onTriggered: horizList.syncHorizontalCurrent() }
+        function syncHorizontalCurrent() {
+            var idx = indexAt(contentX + width * 0.5, height / 2)
+            if (idx >= 0 && idx !== Reader.currentSlot) Reader.goToSlot(idx)
         }
     }
 

@@ -38,6 +38,8 @@ private:
 
     NetworkClient* m_net = nullptr;
     bool m_cdnLoaded = false;
+    bool m_cdnLoading = false;
+    QList<std::function<void()>> m_cdnWaiters;
     QStringList m_imageServers = {
         QStringLiteral("https://i1.nhentai.net"), QStringLiteral("https://i2.nhentai.net"),
         QStringLiteral("https://i3.nhentai.net"), QStringLiteral("https://i4.nhentai.net"),

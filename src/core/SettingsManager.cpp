@@ -2,6 +2,8 @@
 #include "AppPaths.h"
 #include "DatabaseManager.h"
 
+#include <QDir>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 
@@ -117,7 +119,17 @@ void SettingsManager::load() {
     // preferenceSetting
     {
         const auto o = readJson(QStringLiteral("preferenceSetting"));
-        if (o.contains(QStringLiteral("qtLocale"))) m_locale = o.value(QStringLiteral("qtLocale")).toString(m_locale);
+        if (o.contains(QStringLiteral("qtLocale"))) {
+            m_locale = o.value(QStringLiteral("qtLocale")).toString(m_locale);
+        } else {
+            QFile langFile(QDir::homePath() + QStringLiteral("/.config/omarchy/language"));
+            if (langFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+                const QString lang = QString::fromUtf8(langFile.readAll()).trimmed();
+                if (lang.startsWith(QStringLiteral("en"), Qt::CaseInsensitive)) {
+                    m_locale = QStringLiteral("en-US");
+                }
+            }
+        }
         m_showAllGalleryTitles = o.value(QStringLiteral("showAllGalleryTitles")).toBool(m_showAllGalleryTitles);
         m_showComments = o.value(QStringLiteral("showComments")).toBool(m_showComments);
         m_showAllComments = o.value(QStringLiteral("showAllComments")).toBool(m_showAllComments);
@@ -261,14 +273,21 @@ void SettingsManager::load() {
     }
 
     emit changed();
+    emit themeChanged();
+    emit localeChanged();
+    emit listModeChanged();
+    emit navExpandedChanged();
     emit ehSiteChanged();
     emit readerSettingsChanged();
     emit neuralSettingsChanged();
     emit networkSettingsChanged();
     emit syncSettingsChanged();
+    emit windowStateChanged();
 }
 
 void SettingsManager::saveAll() {
+    m_dirtyMask = 0;
+    m_flushTimer.stop();
     saveStyle();
     savePreference();
     saveEh();

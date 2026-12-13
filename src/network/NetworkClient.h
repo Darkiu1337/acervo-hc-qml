@@ -28,6 +28,11 @@ struct HttpResponse {
     QUrl finalUrl;
 
     bool ok() const { return errorString.isEmpty() && statusCode >= 200 && statusCode < 400; }
+    QString errorMessage() const {
+        if (!errorString.isEmpty()) return errorString;
+        if (statusCode >= 400) return QStringLiteral("HTTP %1").arg(statusCode);
+        return QStringLiteral("Erro de rede");
+    }
 };
 
 struct RequestOptions {
@@ -40,6 +45,7 @@ struct RequestOptions {
     bool ignoreCacheQueryParams = false;
     int cacheTtlSeconds = 3600;
     int timeoutMs = 0; // 0 = use SettingsManager default
+    std::function<bool(const HttpResponse&)> cacheValidator;
 };
 
 class NetworkClient : public QObject {

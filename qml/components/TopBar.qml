@@ -19,6 +19,7 @@ Rectangle {
 
     height: 52
     color: Theme.bgToolbar
+    clip: true
 
     Rectangle {
         anchors.bottom: parent.bottom

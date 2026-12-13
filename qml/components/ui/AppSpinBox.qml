@@ -9,6 +9,7 @@ Rectangle {
     property int value: 0
     property int stepSize: 1
     property string suffix: ""
+    property bool controlled: true
     signal valueModified(int newValue)
 
     implicitWidth: 108
@@ -35,7 +36,7 @@ Rectangle {
                 onClicked: {
                     if (spin.value > spin.from) {
                         var nv = Math.max(spin.from, spin.value - spin.stepSize)
-                        spin.value = nv
+                        if (!spin.controlled) spin.value = nv
                         spin.valueModified(nv)
                     }
                 }
@@ -68,7 +69,7 @@ Rectangle {
                 onClicked: {
                     if (spin.value < spin.to) {
                         var nv = Math.min(spin.to, spin.value + spin.stepSize)
-                        spin.value = nv
+                        if (!spin.controlled) spin.value = nv
                         spin.valueModified(nv)
                     }
                 }

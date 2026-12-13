@@ -207,16 +207,22 @@ void AlreadyReadService::scheduleBackfill() {
         if (!g.coverHash.isEmpty() || g.coverUrl.isEmpty()) continue;
         ++queued;
         const qint64 gid = g.gid;
-        m_imageCache->fetchImage(g.coverUrl, g.source, [this, gid](const QImage& img, const QString&) {
-            if (img.isNull()) return;
-            const auto hash = CoverPerceptualHash::computeFromImage(img);
-            if (!hash.has_value()) return;
-            const int idx = m_gidToIndex.value(gid, -1);
-            if (idx >= 0 && idx < m_entries.size()) {
-                m_entries[idx].coverHash = hash->toHex();
-                m_identities[gid].coverHash = hash;
-                ++m_hashEpoch;
-                m_saveDebounce.start();
+        const bool isLastInBatch = (queued == 4);
+        m_imageCache->fetchImage(g.coverUrl, g.source, [this, gid, isLastInBatch](const QImage& img, const QString&) {
+            if (!img.isNull()) {
+                const auto hash = CoverPerceptualHash::computeFromImage(img);
+                if (hash.has_value()) {
+                    const int idx = m_gidToIndex.value(gid, -1);
+                    if (idx >= 0 && idx < m_entries.size()) {
+                        m_entries[idx].coverHash = hash->toHex();
+                        m_identities[gid].coverHash = hash;
+                        ++m_hashEpoch;
+                        m_saveDebounce.start();
+                    }
+                }
+            }
+            if (isLastInBatch) {
+                QTimer::singleShot(1500, this, &AlreadyReadService::scheduleBackfill);
             }
         });
     }

@@ -50,32 +50,35 @@ ApplicationWindow {
             if (win.visibility === Window.Windowed) {
                 Settings.windowWidth = win.width
                 Settings.windowHeight = win.height
+                Settings.windowMaximized = false
+            } else if (win.visibility === Window.Maximized) {
+                Settings.windowMaximized = true
             }
-            Settings.windowMaximized = (win.visibility === Window.Maximized)
         }
     }
     onWidthChanged: saveWinTimer.restart()
     onHeightChanged: saveWinTimer.restart()
     onVisibilityChanged: saveWinTimer.restart()
 
-    // Global Desktop Shortcuts
+    // Global Desktop Shortcuts (gated on !Security.locked && !Security.blurred)
     Shortcut {
         sequence: "F11"
+        enabled: !Security.locked && !Security.blurred && !Reader.active
         onActivated: win.visibility = (win.visibility === Window.FullScreen ? Window.Windowed : Window.FullScreen)
     }
     Shortcut {
         sequence: "F5"
-        enabled: !Reader.active
+        enabled: !Security.locked && !Security.blurred && !Reader.active
         onActivated: Browse.refreshCurrentFeed(App.currentTab)
     }
     Shortcut {
         sequence: "Ctrl+R"
-        enabled: !Reader.active
+        enabled: !Security.locked && !Security.blurred && !Reader.active
         onActivated: Browse.refreshCurrentFeed(App.currentTab)
     }
     Shortcut {
         sequence: "Ctrl+F"
-        enabled: !Reader.active
+        enabled: !Security.locked && !Security.blurred && !Reader.active
         onActivated: {
             App.currentTab = "search"
             searchView.focusSearchInput()
@@ -83,24 +86,26 @@ ApplicationWindow {
     }
     Shortcut {
         sequence: "Ctrl+T"
-        enabled: !Reader.active && App.currentTab === "search"
+        enabled: !Security.locked && !Security.blurred && !Reader.active && App.currentTab === "search"
         onActivated: Browse.newSearchTab()
     }
     Shortcut {
         sequence: "Ctrl+,"
-        enabled: !Reader.active
+        enabled: !Security.locked && !Security.blurred && !Reader.active
         onActivated: App.currentTab = "settings"
     }
     Shortcut {
         sequence: "Escape"
-        enabled: !Reader.active && Detail.open && !accountDlg.open && !filterDlg.open && !xlecxFilterDlg.open && !favDlg.open && !archiveDlg.open && !watchedDlg.open
+        enabled: !Security.locked && !Security.blurred && !Reader.active && Detail.open && !accountDlg.open && !filterDlg.open && !xlecxFilterDlg.open && !favDlg.open && !archiveDlg.open && !watchedDlg.open
         onActivated: Detail.closeDetail()
     }
 
     Connections {
         target: App
         function onToastTriggered(msg, kind) {
-            toastHost.push(msg, kind)
+            if (!Security.locked && !Security.blurred) {
+                toastHost.push(msg, kind)
+            }
         }
     }
 

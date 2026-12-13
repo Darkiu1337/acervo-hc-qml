@@ -1,8 +1,10 @@
 #pragma once
 
 #include <QLocalServer>
+#include <QLockFile>
 #include <QObject>
 #include <QString>
+#include <memory>
 
 namespace acervo {
 
@@ -25,6 +27,7 @@ private slots:
 private:
     QString m_serverName;
     QLocalServer* m_server = nullptr;
+    std::unique_ptr<QLockFile> m_lockFile;
 };
 
 } // namespace acervo

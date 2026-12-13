@@ -17,7 +17,7 @@ void QuickSearchService::load() {
     if (!m_db) return;
 
     if (const auto raw = m_db->getConfig(QStringLiteral("quickSearch")); raw.has_value()) {
-        importQuickSearchJson(QJsonDocument::fromJson(raw->toUtf8()).object());
+        importQuickSearchJson(QJsonDocument::fromJson(raw->toUtf8()).object(), false);
     }
     if (const auto raw = m_db->getConfig(QStringLiteral("searchHistory")); raw.has_value()) {
         const auto arr = QJsonDocument::fromJson(raw->toUtf8()).array();
@@ -128,12 +128,30 @@ QJsonObject QuickSearchService::exportQuickSearchJson() const {
     return o;
 }
 
-void QuickSearchService::importQuickSearchJson(const QJsonObject& obj) {
+void QuickSearchService::importQuickSearchJson(const QJsonObject& obj, bool persist) {
     m_quickSearches.clear();
     for (auto it = obj.begin(); it != obj.end(); ++it) {
         if (it.value().isObject()) {
             m_quickSearches.append({it.key(), SearchConfig::fromJson(it.value().toObject())});
         }
+    }
+    if (persist) {
+        saveQuickSearches();
+        emit changed();
+    }
+}
+
+void QuickSearchService::importSearchHistory(const QStringList& list, bool persist) {
+    QStringList dedup;
+    for (const QString& raw : list) {
+        const QString k = raw.trimmed();
+        if (!k.isEmpty() && !dedup.contains(k)) dedup.append(k);
+        if (dedup.size() >= 60) break;
+    }
+    m_searchHistory = dedup;
+    if (persist) {
+        saveHistory();
+        emit changed();
     }
 }
 

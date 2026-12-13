@@ -1,7 +1,9 @@
 #pragma once
 
 #include "../models/GalleryTypes.h"
+#include <QNetworkReply>
 #include <QObject>
+#include <QPointer>
 #include <QProcess>
 #include <QString>
 #include <QStringList>
@@ -49,6 +51,8 @@ private:
 
     bool m_busy = false;
     bool m_cancelled = false;
+    quint64 m_generation = 0;
+    QPointer<QNetworkReply> m_activeReply;
     QString m_stage;
     int m_donePages = 0;
     int m_totalPages = 0;

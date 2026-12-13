@@ -37,7 +37,8 @@ public:
     Q_INVOKABLE void clearXlecxHistory();
 
     QJsonObject exportQuickSearchJson() const;
-    void importQuickSearchJson(const QJsonObject& obj);
+    void importQuickSearchJson(const QJsonObject& obj, bool persist = true);
+    void importSearchHistory(const QStringList& list, bool persist = true);
 
 signals:
     void changed();

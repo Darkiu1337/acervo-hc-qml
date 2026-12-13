@@ -44,7 +44,7 @@ void WatchedProgressService::load() {
     m_lastAnchor.reset();
     if (!m_db) return;
     if (const auto raw = m_db->getConfig(QStringLiteral("watchedProgress"), QStringLiteral("state")); raw.has_value()) {
-        importJson(QJsonDocument::fromJson(raw->toUtf8()).object());
+        importJson(QJsonDocument::fromJson(raw->toUtf8()).object(), false);
     }
 }
 
@@ -70,7 +70,13 @@ void WatchedProgressService::markSeenBatch(const QList<qint64>& gids) {
 }
 
 void WatchedProgressService::setLastAnchor(qint64 gid, const QString& title, const QString& coverUrl) {
-    markSeen(gid);
+    if (gid > 0 && !m_seenSet.contains(gid)) {
+        m_seenSet.insert(gid);
+        m_seenOrder.append(gid);
+        while (m_seenOrder.size() > 2000) {
+            m_seenSet.remove(m_seenOrder.takeFirst());
+        }
+    }
     m_lastAnchor = WatchedBookmark{gid, title, coverUrl, QDateTime::currentMSecsSinceEpoch()};
     save();
     emit changed();
@@ -133,7 +139,7 @@ QJsonObject WatchedProgressService::exportJson() const {
     return o;
 }
 
-void WatchedProgressService::importJson(const QJsonObject& o) {
+void WatchedProgressService::importJson(const QJsonObject& o, bool persist) {
     m_seenOrder.clear();
     m_seenSet.clear();
     for (const auto& v : o.value(QStringLiteral("seenGids")).toArray()) {
@@ -142,6 +148,9 @@ void WatchedProgressService::importJson(const QJsonObject& o) {
             m_seenSet.insert(id);
             m_seenOrder.append(id);
         }
+    }
+    while (m_seenOrder.size() > 2000) {
+        m_seenSet.remove(m_seenOrder.takeFirst());
     }
     m_bookmarks.clear();
     for (const auto& v : o.value(QStringLiteral("bookmarks")).toArray()) {
@@ -152,6 +161,7 @@ void WatchedProgressService::importJson(const QJsonObject& o) {
     } else {
         m_lastAnchor.reset();
     }
+    if (persist) save();
     emit changed();
 }
 

@@ -15,6 +15,7 @@
 #include "../services/WatchedProgressService.h"
 
 #include <QJsonObject>
+#include <algorithm>
 
 namespace acervo {
 
@@ -29,7 +30,9 @@ BrowseController::BrowseController(SettingsManager* settings, EHClient* eh, Xlec
       m_history(history), m_localFavs(localFavs), m_quickSearch(quickSearch), m_blockRules(blockRules),
       m_tagTrans(tagTrans), m_downloads(downloads) {
     // Initialize one default search tab
-    m_searchTabs.append(SearchTabState{});
+    SearchTabState initTab;
+    initTab.id = m_nextSearchTabId++;
+    m_searchTabs.append(std::move(initTab));
 
     if (m_alreadyRead) {
         connect(m_alreadyRead, &AlreadyReadService::changed, this, &BrowseController::reloadAlreadyRead);
@@ -153,6 +156,16 @@ void BrowseController::updateAllModelsForAlreadyRead(qint64 gid, bool read) {
         if (read && hideWhenRead) m.removeByGid(gid);
         else m.updateAlreadyRead(gid, read);
     };
+    if (read) {
+        m_popularRaw.erase(std::remove_if(m_popularRaw.begin(), m_popularRaw.end(),
+                                          [gid](const Gallery& g) { return g.gid == gid; }),
+                           m_popularRaw.end());
+        for (auto& tab : m_searchTabs) {
+            tab.items.erase(std::remove_if(tab.items.begin(), tab.items.end(),
+                                           [gid](const Gallery& g) { return g.gid == gid; }),
+                            tab.items.end());
+        }
+    }
     apply(m_homeModel, true);
     apply(m_popularModel, true);
     apply(m_watchedModel, true);
@@ -181,8 +194,9 @@ void BrowseController::updateAllModelsForDownload(qint64 gid, bool done) {
 }
 
 void BrowseController::loadHome(bool reset, const QString& seekDate) {
-    if (!m_eh || m_home.loading) return;
-    if (!reset && !m_home.hasMore) return;
+    if (!m_eh) return;
+    if (!reset && (m_home.loading || !m_home.hasMore)) return;
+    const quint64 gen = ++m_home.requestGen;
     if (reset) {
         m_home.nextGid.clear();
         m_home.hasMore = true;
@@ -194,7 +208,8 @@ void BrowseController::loadHome(bool reset, const QString& seekDate) {
     emit errorChanged();
 
     m_eh->fetchGalleryList(m_homeConfig, reset ? QString() : m_home.nextGid, QString(), seekDate,
-                           [this, reset](GalleryPageResult res, QString err) {
+                           [this, reset, gen](GalleryPageResult res, QString err) {
+                               if (m_home.requestGen != gen) return;
                                m_home.loading = false;
                                m_home.loaded = true;
                                if (!err.isEmpty()) {
@@ -227,13 +242,15 @@ void BrowseController::setHomeSearchConfig(const QVariantMap& cfg) {
 }
 
 void BrowseController::loadPopular() {
-    if (!m_eh || m_popular.loading) return;
+    if (!m_eh) return;
+    const quint64 gen = ++m_popular.requestGen;
     m_popular.loading = true;
     m_popular.error.clear();
     emit loadingChanged();
     emit errorChanged();
 
-    m_eh->fetchPopular([this](GalleryPageResult res, QString err) {
+    m_eh->fetchPopular([this, gen](GalleryPageResult res, QString err) {
+        if (m_popular.requestGen != gen) return;
         m_popular.loading = false;
         m_popular.loaded = true;
         if (!err.isEmpty()) {
@@ -262,15 +279,18 @@ void BrowseController::setRanklistTl(int tl) {
 }
 
 void BrowseController::loadRanklist(bool reset, int jumpPage) {
-    if (!m_eh || m_ranklist.loading) return;
-    if (!reset && !m_ranklist.hasMore) return;
+    if (!m_eh) return;
+    const bool fresh = reset || jumpPage >= 0;
+    if (!fresh && (m_ranklist.loading || !m_ranklist.hasMore)) return;
+    const quint64 gen = ++m_ranklist.requestGen;
     const int page = (jumpPage >= 0) ? jumpPage : (reset ? 0 : m_ranklist.currentPage + 1);
     m_ranklist.loading = true;
     m_ranklist.error.clear();
     emit loadingChanged();
     emit errorChanged();
 
-    m_eh->fetchRanklist(m_ranklistTl, page, [this, reset, jumpPage](GalleryPageResult res, QString err) {
+    m_eh->fetchRanklist(m_ranklistTl, page, [this, reset, jumpPage, gen](GalleryPageResult res, QString err) {
+        if (m_ranklist.requestGen != gen) return;
         m_ranklist.loading = false;
         m_ranklist.loaded = true;
         if (!err.isEmpty()) {
@@ -313,6 +333,8 @@ void BrowseController::setFavoriteSlot(int s) {
 
 void BrowseController::loadFavorites(bool reset, const QString& keyword, const QString& seekDate) {
     if (m_favoriteMode == QLatin1String("local")) {
+        ++m_favorites.requestGen;
+        m_favorites.loading = false;
         m_favorites.loaded = true;
         m_favorites.error.clear();
         auto items = m_localFavs ? m_localFavs->items() : QList<Gallery>{};
@@ -329,8 +351,9 @@ void BrowseController::loadFavorites(bool reset, const QString& keyword, const Q
         return;
     }
 
-    if (!m_eh || m_favorites.loading) return;
-    if (!reset && !m_favorites.hasMore) return;
+    if (!m_eh) return;
+    if (!reset && (m_favorites.loading || !m_favorites.hasMore)) return;
+    const quint64 gen = ++m_favorites.requestGen;
     if (reset) {
         m_favorites.nextGid.clear();
         m_favorites.hasMore = true;
@@ -342,7 +365,8 @@ void BrowseController::loadFavorites(bool reset, const QString& keyword, const Q
     emit errorChanged();
 
     m_eh->fetchFavorites(m_favoriteSlot, m_favoriteKeyword, reset ? QString() : m_favorites.nextGid, seekDate,
-                         [this, reset](GalleryPageResult res, QString err) {
+                         [this, reset, gen](GalleryPageResult res, QString err) {
+                             if (m_favorites.requestGen != gen || m_favoriteMode != QLatin1String("eh")) return;
                              m_favorites.loading = false;
                              m_favorites.loaded = true;
                              if (!err.isEmpty()) {
@@ -369,8 +393,9 @@ void BrowseController::setFavoriteSortOrder(const QString& code) {
 }
 
 void BrowseController::loadWatched(bool reset, const QString& seekDate, qint64 jumpGid) {
-    if (!m_eh || m_watched.loading) return;
-    if (!reset && !m_watched.hasMore) return;
+    if (!m_eh) return;
+    if (!reset && (m_watched.loading || !m_watched.hasMore)) return;
+    const quint64 gen = ++m_watched.requestGen;
     if (reset) {
         m_watched.nextGid = (jumpGid > 0) ? QString::number(jumpGid + 1) : QString();
         m_watched.hasMore = true;
@@ -381,7 +406,8 @@ void BrowseController::loadWatched(bool reset, const QString& seekDate, qint64 j
     emit errorChanged();
 
     m_eh->fetchWatched(SearchConfig{}, m_watched.nextGid, seekDate,
-                       [this, reset](GalleryPageResult res, QString err) {
+                       [this, reset, gen](GalleryPageResult res, QString err) {
+                           if (m_watched.requestGen != gen) return;
                            m_watched.loading = false;
                            m_watched.loaded = true;
                            if (!err.isEmpty()) {
@@ -416,6 +442,7 @@ void BrowseController::markWatchedVisibleSeen(const QVariantList& gids) {
 
 void BrowseController::newSearchTab(const QString& keyword, const QVariantMap& cfg) {
     SearchTabState tab;
+    tab.id = m_nextSearchTabId++;
     if (!cfg.isEmpty()) tab.config = SearchConfig::fromVariantMap(cfg);
     if (!keyword.trimmed().isEmpty()) {
         tab.config.keyword = keyword.trimmed();
@@ -435,7 +462,11 @@ void BrowseController::newSearchTab(const QString& keyword, const QVariantMap& c
 void BrowseController::closeSearchTab(int index) {
     if (m_searchTabs.size() <= 1 || index < 0 || index >= m_searchTabs.size()) return;
     m_searchTabs.removeAt(index);
-    if (m_activeSearchTab >= m_searchTabs.size()) m_activeSearchTab = static_cast<int>(m_searchTabs.size()) - 1;
+    if (index < m_activeSearchTab) {
+        --m_activeSearchTab;
+    } else if (m_activeSearchTab >= m_searchTabs.size()) {
+        m_activeSearchTab = static_cast<int>(m_searchTabs.size()) - 1;
+    }
     m_searchModel.setItems(m_searchTabs.at(m_activeSearchTab).items);
     emit searchTabsChanged();
     emit loadingChanged();
@@ -461,8 +492,10 @@ void BrowseController::runSearch(const QString& keyword, const QVariantMap& cfg,
     }
 
     auto& tab = m_searchTabs[m_activeSearchTab];
-    if (tab.feed.loading) return;
-    if (!reset && !tab.feed.hasMore) return;
+    if (!reset && (tab.feed.loading || !tab.feed.hasMore)) return;
+
+    const quint64 tabId = tab.id;
+    const quint64 gen = ++tab.feed.requestGen;
 
     if (reset) {
         if (!cfg.isEmpty()) tab.config = SearchConfig::fromVariantMap(cfg);
@@ -475,15 +508,19 @@ void BrowseController::runSearch(const QString& keyword, const QVariantMap& cfg,
 
     tab.feed.loading = true;
     tab.feed.error.clear();
-    const int tabIdx = m_activeSearchTab;
     emit searchTabsChanged();
     emit loadingChanged();
     emit errorChanged();
 
     m_eh->fetchGalleryList(tab.config, reset ? QString() : tab.feed.nextGid, QString(), seekDate,
-                           [this, tabIdx, reset](GalleryPageResult res, QString err) {
-                               if (tabIdx >= m_searchTabs.size()) return;
-                               auto& t = m_searchTabs[tabIdx];
+                           [this, tabId, gen, reset](GalleryPageResult res, QString err) {
+                               int foundIdx = -1;
+                               for (int i = 0; i < m_searchTabs.size(); ++i) {
+                                   if (m_searchTabs.at(i).id == tabId) { foundIdx = i; break; }
+                               }
+                               if (foundIdx < 0) return;
+                               auto& t = m_searchTabs[foundIdx];
+                               if (t.feed.requestGen != gen) return;
                                t.feed.loading = false;
                                t.feed.loaded = true;
                                if (!err.isEmpty()) {
@@ -499,7 +536,7 @@ void BrowseController::runSearch(const QString& keyword, const QVariantMap& cfg,
                                if (reset) t.items = items;
                                else t.items.append(items);
 
-                               if (tabIdx == m_activeSearchTab) {
+                               if (foundIdx == m_activeSearchTab) {
                                    if (reset) m_searchModel.setItems(items);
                                    else m_searchModel.appendItems(items);
                                }
@@ -517,8 +554,9 @@ void BrowseController::loadMoreSearch() {
 // --- Xlecx ---
 
 void BrowseController::loadXlecx(bool reset) {
-    if (!m_xlecxClient || m_xlecx.loading) return;
-    if (!reset && !m_xlecx.hasMore) return;
+    if (!m_xlecxClient) return;
+    if (!reset && (m_xlecx.loading || !m_xlecx.hasMore)) return;
+    const quint64 gen = ++m_xlecx.requestGen;
     const int page = reset ? 1 : (m_xlecx.currentPage + 1);
     if (reset) m_xlecx.emptySkips = 0;
 
@@ -527,7 +565,8 @@ void BrowseController::loadXlecx(bool reset) {
     emit loadingChanged();
     emit errorChanged();
 
-    m_xlecxClient->fetchListing(m_xlecxFilter, page, [this, reset](GalleryPageResult res, QString err) {
+    m_xlecxClient->fetchListing(m_xlecxFilter, page, [this, reset, gen](GalleryPageResult res, QString err) {
+        if (m_xlecx.requestGen != gen) return;
         m_xlecx.loading = false;
         m_xlecx.loaded = true;
         if (!err.isEmpty()) {
@@ -620,8 +659,9 @@ bool BrowseController::submitNHentaiSearch(const QString& input) {
 }
 
 void BrowseController::loadNHentai(bool reset) {
-    if (!m_nhClient || m_nhentai.loading) return;
-    if (!reset && !m_nhentai.hasMore) return;
+    if (!m_nhClient) return;
+    if (!reset && (m_nhentai.loading || !m_nhentai.hasMore)) return;
+    const quint64 gen = ++m_nhentai.requestGen;
     const int page = reset ? 1 : (m_nhentai.currentPage + 1);
     if (reset) m_nhentai.emptySkips = 0;
 
@@ -631,7 +671,8 @@ void BrowseController::loadNHentai(bool reset) {
     emit errorChanged();
 
     m_nhClient->fetchGalleries(m_nhQuery, m_nhSort, m_nhLanguage, page,
-                               [this, reset](GalleryPageResult res, QString err) {
+                               [this, reset, gen](GalleryPageResult res, QString err) {
+                                   if (m_nhentai.requestGen != gen) return;
                                    m_nhentai.loading = false;
                                    m_nhentai.loaded = true;
                                    if (!err.isEmpty()) {

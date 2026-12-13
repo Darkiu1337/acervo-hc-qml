@@ -45,6 +45,7 @@ public:
                               ImageCacheManager* imageCache, ReadProgressService* readProgress,
                               NeuralUpscaleService* neural, ExternalViewerService* externalViewer,
                               QObject* parent = nullptr);
+    ~ReaderController() override;
 
     bool isActive() const { return m_active; }
     QString title() const { return m_title; }
@@ -131,6 +132,8 @@ private:
     void flushProgress();
     void ensureThumbnailsForPage(int pageIndex, bool loadPageAfter = true);
 
+    int effectiveReadDirection() const;
+
     DatabaseManager* m_db = nullptr;
     SettingsManager* m_settings = nullptr;
     EHClient* m_eh = nullptr;
@@ -141,6 +144,8 @@ private:
 
     bool m_active = false;
     int m_generation = 0;
+    int m_sessionDirectionOverride = -1; // -1 = follow Settings::readDirection()
+    int m_reloadSalt = 0;
     qint64 m_gid = 0;
     GallerySource m_source = GallerySource::EH;
     QString m_galleryUrl;
@@ -156,6 +161,7 @@ private:
     QList<GalleryThumbnail> m_rawThumbs;
     int m_thumbsPerPage = 20;
     QSet<int> m_fetchedThumbPages;
+    QHash<int, QSet<int>> m_pendingThumbWaiters; // thumbPage -> pageIndices waiting to load
     QSet<int> m_spreadPages;
     ReaderPageModel m_pageModel;
 

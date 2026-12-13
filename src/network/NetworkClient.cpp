@@ -10,10 +10,72 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QNetworkProxy>
+#include <QRandomGenerator>
+#include <QSslCertificate>
 #include <QSslError>
 #include <QTimer>
+#include <memory>
 
 namespace acervo {
+
+namespace {
+
+bool dnsNameMatchesHost(const QString& pattern, const QString& host) {
+    const QString p = pattern.trimmed().toLower();
+    const QString h = host.trimmed().toLower();
+    if (p.isEmpty() || h.isEmpty()) return false;
+    if (p == h) return true;
+    if (p.startsWith(QStringLiteral("*."))) {
+        const QString suffix = p.mid(1); // ".example.com"
+        if (h.endsWith(suffix) && h.size() > suffix.size()) {
+            // Wildcard matches a single leftmost label only
+            const QString left = h.left(h.size() - suffix.size());
+            return !left.contains(QLatin1Char('.'));
+        }
+    }
+    return false;
+}
+
+bool certificateMatchesHost(const QSslCertificate& cert, const QString& expectedHost) {
+    if (cert.isNull() || expectedHost.isEmpty()) return false;
+    const auto altNames = cert.subjectAlternativeNames();
+    const auto dnsEntries = altNames.values(QSsl::DnsEntry);
+    if (!dnsEntries.isEmpty()) {
+        for (const QString& dns : dnsEntries) {
+            if (dnsNameMatchesHost(dns, expectedHost)) return true;
+        }
+        return false;
+    }
+    const auto cns = cert.subjectInfo(QSslCertificate::CommonName);
+    for (const QString& cn : cns) {
+        if (dnsNameMatchesHost(cn, expectedHost)) return true;
+    }
+    return false;
+}
+
+void attachFrontedSslHandler(QNetworkReply* reply, const QString& frontedHost) {
+    if (!reply || frontedHost.isEmpty()) return;
+    QObject::connect(reply, &QNetworkReply::sslErrors, reply,
+                     [reply, frontedHost](const QList<QSslError>& errors) {
+                         QList<QSslError> ignorable;
+                         for (const QSslError& err : errors) {
+                             if (err.error() == QSslError::HostNameMismatch &&
+                                 certificateMatchesHost(err.certificate(), frontedHost)) {
+                                 ignorable.append(err);
+                             } else {
+                                 ACERVO_LOG_WARN("network",
+                                                 QStringLiteral("Rejected SSL error for fronted host %1: %2")
+                                                     .arg(frontedHost, err.errorString()));
+                                 return;
+                             }
+                         }
+                         if (!ignorable.isEmpty()) {
+                             reply->ignoreSslErrors(ignorable);
+                         }
+                     });
+}
+
+} // namespace
 
 NetworkClient::NetworkClient(SettingsManager* settings, DatabaseManager* db, CookieJar* cookies, QObject* parent)
     : QObject(parent), m_settings(settings), m_db(db), m_cookies(cookies) {
@@ -60,12 +122,26 @@ void NetworkClient::applyProxySettings() {
     }
 
     const QString addr = m_settings->proxyAddress().trimmed();
-    QString host = addr;
+    QString host;
     quint16 port = 1080;
-    const int colon = addr.lastIndexOf(QLatin1Char(':'));
-    if (colon > 0) {
-        host = addr.left(colon);
-        port = static_cast<quint16>(addr.mid(colon + 1).toInt());
+    const QUrl parsed = QUrl::fromUserInput(addr.contains(QStringLiteral("://")) ? addr : (QStringLiteral("http://") + addr));
+    if (parsed.isValid() && !parsed.host().isEmpty()) {
+        host = parsed.host();
+        if (parsed.port() > 0 && parsed.port() <= 65535) {
+            port = static_cast<quint16>(parsed.port());
+        }
+    } else {
+        host = addr;
+        const int colon = addr.lastIndexOf(QLatin1Char(':'));
+        if (colon > 0) {
+            host = addr.left(colon);
+            bool okPort = false;
+            const int p = addr.mid(colon + 1).toInt(&okPort);
+            if (okPort && p > 0 && p <= 65535) port = static_cast<quint16>(p);
+        }
+    }
+    if (host.startsWith(QLatin1Char('[')) && host.endsWith(QLatin1Char(']'))) {
+        host = host.mid(1, host.size() - 2);
     }
 
     QNetworkProxy::ProxyType pt = QNetworkProxy::HttpProxy;
@@ -77,14 +153,15 @@ void NetworkClient::applyProxySettings() {
 }
 
 QString NetworkClient::pickFrontedIp(const QString& host) {
-    const QStringList ips = m_hostIps.value(host.toLower());
+    const QString normHost = host.toLower();
+    const QStringList ips = m_hostIps.value(normHost);
     if (ips.isEmpty()) return {};
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    int idx = m_hostRoundRobin.value(host, 0);
+    int idx = m_hostRoundRobin.value(normHost, 0);
     for (int i = 0; i < ips.size(); ++i) {
         const QString& cand = ips.at((idx + i) % ips.size());
         if (m_quarantinedIps.value(cand, 0) < now) {
-            m_hostRoundRobin.insert(host, (idx + i + 1) % ips.size());
+            m_hostRoundRobin.insert(normHost, (idx + i + 1) % ips.size());
             return cand;
         }
     }
@@ -112,7 +189,12 @@ QNetworkRequest NetworkClient::buildRequest(const QUrl& originalUrl, const Reque
     QString frontedHost;
     QString frontedIp;
 
-    if (opts.allowDomainFronting && m_settings && m_settings->enableDomainFronting()) {
+    const bool hasExplicitProxy = m_settings &&
+                                  m_settings->proxyType().toLower() != QLatin1String("direct") &&
+                                  m_settings->proxyType().toLower() != QLatin1String("system") &&
+                                  !m_settings->proxyAddress().trimmed().isEmpty();
+
+    if (opts.allowDomainFronting && !hasExplicitProxy && m_settings && m_settings->enableDomainFronting()) {
         const QString h = originalUrl.host().toLower();
         const QString ip = pickFrontedIp(h);
         if (!ip.isEmpty()) {
@@ -144,9 +226,12 @@ QNetworkRequest NetworkClient::buildRequest(const QUrl& originalUrl, const Reque
         req.setRawHeader("Host", frontedHost.toUtf8());
     }
 
-    if (opts.useEhCookies && m_cookies) {
-        req.setRawHeader("Cookie", m_cookies->ehCookieHeader().toUtf8());
-    } else if (opts.useXlecxCookies && m_cookies) {
+    const QString origHost = originalUrl.host().toLower();
+    if (opts.useEhCookies && m_cookies && CookieJar::isEhHost(origHost)) {
+        const bool isExHost = (origHost == QLatin1String("exhentai.org") || origHost.endsWith(QLatin1String(".exhentai.org")));
+        req.setRawHeader("Cookie", m_cookies->ehCookieHeader(isExHost).toUtf8());
+    } else if (opts.useXlecxCookies && m_cookies && CookieJar::isXlecxHost(origHost) &&
+               originalUrl.scheme().compare(QLatin1String("https"), Qt::CaseInsensitive) == 0) {
         const QString hdr = m_cookies->xlecxCookieHeader();
         if (!hdr.isEmpty()) req.setRawHeader("Cookie", hdr.toUtf8());
     }
@@ -161,12 +246,10 @@ void NetworkClient::wireReply(QNetworkReply* reply, const QUrl& originalUrl, con
                               const QString& frontedHost, const QString& frontedIp,
                               std::function<void(HttpResponse)> callback) {
     if (!frontedIp.isEmpty()) {
-        connect(reply, &QNetworkReply::sslErrors, reply, [reply](const QList<QSslError>& errors) {
-            reply->ignoreSslErrors(errors);
-        });
+        attachFrontedSslHandler(reply, frontedHost);
     }
 
-    connect(reply, &QNetworkReply::finished, this, [this, reply, originalUrl, opts, frontedHost, frontedIp, callback = std::move(callback)]() {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, originalUrl, opts, frontedIp, callback = std::move(callback)]() {
         HttpResponse resp;
         resp.statusCode = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         resp.finalUrl = reply->url();
@@ -196,7 +279,8 @@ void NetworkClient::wireReply(QNetworkReply* reply, const QUrl& originalUrl, con
             if (!frontedIp.isEmpty()) quarantineIp(frontedIp);
         }
 
-        if (opts.useCache && m_db && resp.errorString.isEmpty() &&
+        const bool cacheAllowed = !opts.cacheValidator || opts.cacheValidator(resp);
+        if (opts.useCache && m_db && cacheAllowed && resp.errorString.isEmpty() &&
             (resp.statusCode == 200 || resp.statusCode == 203 || resp.statusCode == 304) &&
             !resp.body.isEmpty()) {
             HttpCacheRow row;
@@ -270,28 +354,38 @@ QNetworkReply* NetworkClient::downloadToFile(const QUrl& url, const QString& des
                                              std::function<void(qint64 received, qint64 total)> onProgress,
                                              std::function<void(bool ok, int statusCode, const QString& error)> onFinished) {
     QDir().mkpath(QFileInfo(destPath).absolutePath());
-    const QString partPath = destPath + QStringLiteral(".part");
-    auto* file = new QFile(partPath);
+    const quint32 nonce = QRandomGenerator::global()->generate();
+    const QString partPath = QStringLiteral("%1.%2.part").arg(destPath).arg(nonce, 8, 16, QLatin1Char('0'));
+
+    QString frontedHost, frontedIp;
+    QNetworkRequest req = buildRequest(url, opts, &frontedHost, &frontedIp);
+    QNetworkReply* reply = m_nam.get(req);
+    auto* file = new QFile(partPath, reply);
     if (!file->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         const QString err = file->errorString();
-        delete file;
+        reply->abort();
+        reply->deleteLater();
         QTimer::singleShot(0, this, [onFinished = std::move(onFinished), err]() {
             if (onFinished) onFinished(false, 0, err);
         });
         return nullptr;
     }
 
-    QString frontedHost, frontedIp;
-    QNetworkRequest req = buildRequest(url, opts, &frontedHost, &frontedIp);
-    QNetworkReply* reply = m_nam.get(req);
     if (!frontedIp.isEmpty()) {
-        connect(reply, &QNetworkReply::sslErrors, reply, [reply](const QList<QSslError>& errors) {
-            reply->ignoreSslErrors(errors);
-        });
+        attachFrontedSslHandler(reply, frontedHost);
     }
 
-    connect(reply, &QNetworkReply::readyRead, reply, [reply, file]() {
-        file->write(reply->readAll());
+    auto writeFailed = std::make_shared<bool>(false);
+    auto writeErr = std::make_shared<QString>();
+
+    connect(reply, &QNetworkReply::readyRead, reply, [reply, file, writeFailed, writeErr]() {
+        if (*writeFailed) return;
+        const QByteArray chunk = reply->readAll();
+        if (!chunk.isEmpty() && file->write(chunk) != chunk.size()) {
+            *writeFailed = true;
+            *writeErr = file->errorString().isEmpty() ? QStringLiteral("Erro ao gravar arquivo em disco") : file->errorString();
+            reply->abort();
+        }
     });
 
     if (onProgress) {
@@ -300,39 +394,56 @@ QNetworkReply* NetworkClient::downloadToFile(const QUrl& url, const QString& des
         });
     }
 
-    connect(reply, &QNetworkReply::finished, this, [reply, file, partPath, destPath, onFinished = std::move(onFinished)]() {
-        file->write(reply->readAll());
-        file->flush();
-        file->close();
-        delete file;
+    connect(reply, &QNetworkReply::finished, this,
+            [this, reply, file, partPath, destPath, frontedIp, writeFailed, writeErr, onFinished = std::move(onFinished)]() {
+                if (!*writeFailed) {
+                    const QByteArray tail = reply->readAll();
+                    if (!tail.isEmpty() && file->write(tail) != tail.size()) {
+                        *writeFailed = true;
+                        *writeErr = file->errorString();
+                    }
+                }
+                if (!*writeFailed && !file->flush()) {
+                    *writeFailed = true;
+                    *writeErr = file->errorString();
+                }
+                file->close();
 
-        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        const QString contentType = reply->header(QNetworkRequest::ContentTypeHeader).toString().toLower();
-        const bool ok = (reply->error() == QNetworkReply::NoError && status >= 200 && status < 400);
-        QString err = ok ? QString() : reply->errorString();
+                const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                const QString contentType = reply->header(QNetworkRequest::ContentTypeHeader).toString().toLower();
+                const bool ok = !*writeFailed && reply->error() == QNetworkReply::NoError && status >= 200 && status < 300;
+                QString err;
+                if (*writeFailed) {
+                    err = *writeErr;
+                } else if (!ok) {
+                    err = reply->errorString().isEmpty() ? QStringLiteral("HTTP %1").arg(status) : reply->errorString();
+                    if (!frontedIp.isEmpty() && (status == 0 || status >= 500)) {
+                        quarantineIp(frontedIp);
+                    }
+                }
 
-        if (ok && contentType.contains(QStringLiteral("text/html"))) {
-            QFile::remove(partPath);
-            reply->deleteLater();
-            if (onFinished) onFinished(false, status, QStringLiteral("Received HTML error page instead of binary data"));
-            return;
-        }
+                if (ok && contentType.contains(QStringLiteral("text/html"))) {
+                    QFile::remove(partPath);
+                    reply->deleteLater();
+                    if (onFinished) onFinished(false, status, QStringLiteral("Received HTML error page instead of binary data"));
+                    return;
+                }
 
-        if (ok) {
-            QFile::remove(destPath);
-            if (!QFile::rename(partPath, destPath)) {
-                QFile::remove(partPath);
+                if (ok) {
+                    QFile::remove(destPath);
+                    if (!QFile::rename(partPath, destPath)) {
+                        QFile::remove(partPath);
+                        reply->deleteLater();
+                        if (onFinished) onFinished(false, status, QStringLiteral("Failed to move downloaded file"));
+                        return;
+                    }
+                } else {
+                    QFile::remove(partPath);
+                }
+
                 reply->deleteLater();
-                if (onFinished) onFinished(false, status, QStringLiteral("Failed to move downloaded file"));
-                return;
-            }
-        } else {
-            QFile::remove(partPath);
-        }
-
-        reply->deleteLater();
-        if (onFinished) onFinished(ok, status, err);
-    });
+                if (onFinished) onFinished(ok, status, err);
+            });
 
     return reply;
 }

@@ -36,10 +36,12 @@ class DetailController : public QObject {
     Q_PROPERTY(QVariantList torrents READ torrentsVariant NOTIFY extraChanged)
     Q_PROPERTY(QVariantMap archiveInfo READ archiveInfoVariant NOTIFY extraChanged)
     Q_PROPERTY(QVariantMap favoritePopup READ favoritePopupVariant NOTIFY extraChanged)
-    Q_PROPERTY(bool isFavorite READ isFavorite NOTIFY detailChanged)
-    Q_PROPERTY(bool isAlreadyRead READ isAlreadyRead NOTIFY detailChanged)
-    Q_PROPERTY(bool isDownloaded READ isDownloaded NOTIFY detailChanged)
-    Q_PROPERTY(int readProgress READ readProgress NOTIFY detailChanged)
+    Q_PROPERTY(bool loadingTorrents READ isLoadingTorrents NOTIFY extraChanged)
+    Q_PROPERTY(bool loadingArchive READ isLoadingArchive NOTIFY extraChanged)
+    Q_PROPERTY(bool isFavorite READ isFavorite NOTIFY flagsChanged)
+    Q_PROPERTY(bool isAlreadyRead READ isAlreadyRead NOTIFY flagsChanged)
+    Q_PROPERTY(bool isDownloaded READ isDownloaded NOTIFY flagsChanged)
+    Q_PROPERTY(int readProgress READ readProgress NOTIFY flagsChanged)
     Q_PROPERTY(bool multiSelectTags READ multiSelectTags WRITE setMultiSelectTags NOTIFY tagSelectionChanged)
     Q_PROPERTY(QStringList selectedTags READ selectedTags NOTIFY tagSelectionChanged)
     Q_PROPERTY(bool canLoadMoreThumbs READ canLoadMoreThumbs NOTIFY detailChanged)
@@ -63,6 +65,8 @@ public:
     QVariantList torrentsVariant() const;
     QVariantMap archiveInfoVariant() const { return m_archiveInfo.toVariantMap(); }
     QVariantMap favoritePopupVariant() const { return m_favPopup; }
+    bool isLoadingTorrents() const { return m_loadingTorrents; }
+    bool isLoadingArchive() const { return m_loadingArchive; }
     bool isFavorite() const;
     bool isAlreadyRead() const;
     bool isDownloaded() const;
@@ -108,6 +112,7 @@ public:
 signals:
     void stateChanged();
     void detailChanged();
+    void flagsChanged();
     void extraChanged();
     void tagSelectionChanged();
     void toastMessage(const QString& msg);
@@ -134,6 +139,9 @@ private:
 
     bool m_open = false;
     bool m_loading = false;
+    bool m_loadingTorrents = false;
+    bool m_loadingArchive = false;
+    quint64 m_sessionGen = 0;
     bool m_isLocalArchivePreview = false;
     QString m_localPreviewMode; // "archive" or "local"
     QStringList m_localPreviewFiles;

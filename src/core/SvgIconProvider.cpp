@@ -1,5 +1,6 @@
 #include "SvgIconProvider.h"
 
+#include <QColor>
 #include <QFile>
 #include <QPainter>
 #include <QRectF>
@@ -7,7 +8,9 @@
 
 namespace acervo {
 
-SvgIconProvider::SvgIconProvider() : QQuickImageProvider(QQuickImageProvider::Image) {}
+SvgIconProvider::SvgIconProvider() : QQuickImageProvider(QQuickImageProvider::Image) {
+    m_cache.setMaxCost(600);
+}
 
 QString SvgIconProvider::svgBodyFor(const QString& n, const QString& c) {
     if (n == QLatin1String("home")) return QStringLiteral("<path d='M3 10.5L12 3l9 7.5'/><path d='M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5'/><path d='M9 21v-7h6v7'/>");
@@ -72,18 +75,19 @@ QImage SvgIconProvider::requestImage(const QString& id, QSize* size, const QSize
     const QString name = parts.value(0);
     QString hex = parts.value(1, QStringLiteral("eae6de"));
     if (!hex.startsWith(QLatin1Char('#'))) hex.prepend(QLatin1Char('#'));
+    const QColor parsedColor(hex);
+    hex = parsedColor.isValid() ? parsedColor.name(QColor::HexRgb) : QStringLiteral("#eae6de");
     int px = parts.value(2).toInt();
     if (px <= 0) px = requestedSize.width() > 0 ? requestedSize.width() : 32;
     px = qBound(12, px, 128);
-    const int strokeTenths = parts.value(3).toInt() > 0 ? parts.value(3).toInt() : 18;
+    const int strokeTenths = qBound(8, parts.value(3).toInt() > 0 ? parts.value(3).toInt() : 18, 40);
 
     const QString cacheKey = name + QLatin1Char('|') + hex + QLatin1Char('|') + QString::number(px) + QLatin1Char('|') + QString::number(strokeTenths);
     {
         QMutexLocker lock(&m_mutex);
-        auto it = m_cache.constFind(cacheKey);
-        if (it != m_cache.cend()) {
-            if (size) *size = it.value().size();
-            return it.value();
+        if (QImage* hit = m_cache.object(cacheKey)) {
+            if (size) *size = hit->size();
+            return *hit;
         }
     }
 
@@ -142,8 +146,7 @@ QImage SvgIconProvider::requestImage(const QString& id, QSize* size, const QSize
     if (size) *size = img.size();
     {
         QMutexLocker lock(&m_mutex);
-        if (m_cache.size() > 600) m_cache.clear();
-        m_cache.insert(cacheKey, img);
+        m_cache.insert(cacheKey, new QImage(img), 1);
     }
     return img;
 }

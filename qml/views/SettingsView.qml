@@ -106,7 +106,7 @@ Rectangle {
 
             ColumnLayout {
                 id: contentPane
-                width: Math.min(760, parent.width - 56)
+                width: Math.max(260, Math.min(760, parent.width - 56))
                 x: 28; y: 24
                 spacing: 16
 
@@ -485,7 +485,7 @@ Rectangle {
                         Divider {}
                         RowLayout {
                             Layout.fillWidth: true
-                            Text { text: "Cache de imagens em disco: " + App.formatBytes(App.imageCacheBytes()); color: Theme.fgLight; font.family: Theme.fontMono; font.pixelSize: 12; Layout.fillWidth: true }
+                            Text { text: "Cache de imagens em disco: " + App.formatBytes(App.imageCacheBytes); color: Theme.fgLight; font.family: Theme.fontMono; font.pixelSize: 12; Layout.fillWidth: true }
                             AppButton { compact: true; variant: "danger"; iconName: "trash"; text: "Limpar Cache"; onClicked: App.clearImageCache() }
                         }
                     }

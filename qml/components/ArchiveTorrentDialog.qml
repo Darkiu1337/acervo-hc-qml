@@ -51,6 +51,7 @@ DialogShell {
                 id: useBotCheck
                 text: "Usar Archive Bot"
                 checked: Settings.preferBotSource
+                onToggled: function(c) { Settings.preferBotSource = c }
             }
         }
 
@@ -152,7 +153,15 @@ DialogShell {
         spacing: 8
 
         Text {
-            visible: Detail.torrents.length === 0
+            visible: Detail.loadingTorrents
+            text: "Carregando torrents..."
+            color: Theme.fgMuted
+            font.family: Theme.fontSans
+            font.pixelSize: 13
+        }
+
+        Text {
+            visible: !Detail.loadingTorrents && Detail.torrents.length === 0
             text: "Nenhum torrent disponível para esta galeria."
             color: Theme.fgMuted
             font.family: Theme.fontSans

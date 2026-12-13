@@ -10,16 +10,15 @@ Rectangle {
     signal openAccountDialog()
 
     readonly property int targetWidth: expanded ? 212 : 62
-    width: targetWidth
     implicitWidth: targetWidth
-    Layout.preferredWidth: width
+    Layout.preferredWidth: targetWidth
     Layout.minimumWidth: 62
     Layout.maximumWidth: 212
     color: Theme.bgRail
     clip: true
     z: 10
 
-    Behavior on width {
+    Behavior on Layout.preferredWidth {
         NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
     }
 

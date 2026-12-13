@@ -108,6 +108,8 @@ Rectangle {
                             anchors.fill: parent
                             source: model.coverPath ? (model.coverPath.startsWith("http") ? App.netImageUrl(model.coverPath, "eh") : App.fileImageUrl(model.coverPath)) : ""
                             fillMode: Image.PreserveAspectCrop
+                            sourceSize.width: 120
+                            sourceSize.height: 180
                             asynchronous: true
                             mipmap: true
                         }
@@ -147,7 +149,8 @@ Rectangle {
                             Rectangle {
                                 anchors.left: parent.left; anchors.top: parent.top; anchors.bottom: parent.bottom; radius: 2
                                 color: model.statusCode === 2 || model.statusCode >= 90 ? Theme.green : Theme.accent
-                                width: parent.width * (model.pageCount > 0 ? Math.min(1.0, model.downloadedCount / model.pageCount) : 1.0)
+                                width: parent.width * (model.pageCount > 0 ? Math.min(1.0, model.downloadedCount / model.pageCount)
+                                                                           : (model.statusCode === 2 || model.statusCode >= 90 ? 1.0 : 0.0))
                             }
                         }
                     }
@@ -159,7 +162,8 @@ Rectangle {
                             text: model.readProgress > 0 ? ("P" + (model.readProgress + 1)) : "Ler"
                             onClicked: {
                                 if (model.kind === "archive") Detail.openArchivePreview(model.gid)
-                                else if (model.kind === "local") Detail.openLocalPreview(model.localDir, model.title)
+                                else if (model.kind === "local" || (model.kind === "gallery" && model.statusCode === 2 && model.localDir.length > 0))
+                                    Detail.openLocalPreview(model.localDir, model.title)
                                 else Detail.openByUrl(model.galleryUrl)
                             }
                         }
@@ -189,6 +193,22 @@ Rectangle {
                         else if (model.kind === "local") Detail.openLocalPreview(model.localDir, model.title)
                         else if (model.galleryUrl) Detail.openByUrl(model.galleryUrl)
                     }
+                }
+            }
+
+            // Clean empty state when no downloads/archives/local galleries exist
+            Column {
+                visible: dlView.activeModel && dlView.activeModel.count === 0
+                anchors.centerIn: parent
+                spacing: 8
+                AppIcon { anchors.horizontalCenter: parent.horizontalCenter; name: "download"; size: 32; color: Theme.muted }
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: dlView.subTab === 0 ? "Nenhuma galeria baixada"
+                        : (dlView.subTab === 1 ? "Nenhum arquivo baixado" : "Nenhuma galeria local encontrada")
+                    color: Theme.fgMuted
+                    font.family: Theme.fontSans
+                    font.pixelSize: 13
                 }
             }
         }

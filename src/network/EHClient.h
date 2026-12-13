@@ -76,6 +76,9 @@ public:
                            std::function<void(bool ok, QString error)> cb);
 
 private:
+    void fetchDetailInternal(const QString& galleryUrl, int thumbPage, bool showAllComments,
+                             bool bypassCache, bool allowExFallback,
+                             std::function<void(std::optional<GalleryDetail>, QString error)> cb);
     QUrl buildSearchUrl(const QString& basePath, const SearchConfig& cfg,
                         const QString& nextGid, const QString& prevGid, const QString& seekDate) const;
 

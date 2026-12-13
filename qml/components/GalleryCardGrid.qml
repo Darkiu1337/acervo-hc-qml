@@ -33,9 +33,28 @@ Item {
         Behavior on color { ColorAnimation { duration: 110 } }
         Behavior on border.color { ColorAnimation { duration: 110 } }
 
+        // Background click/hover target sits UNDER the ColumnLayout so cover quick-action buttons receive events
+        MouseArea {
+            id: cardMa
+            anchors.fill: parent
+            hoverEnabled: true
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
+            cursorShape: Qt.PointingHandCursor
+            z: 0
+            onClicked: function(mouse) {
+                if (mouse.button === Qt.RightButton) {
+                    var p = mapToItem(null, mouse.x, mouse.y)
+                    card.contextMenuRequested(card.galleryData, p.x, p.y)
+                } else {
+                    card.openDetail(card.galleryData)
+                }
+            }
+        }
+
         ColumnLayout {
             anchors.fill: parent
             spacing: 0
+            z: 1
 
             // Poster Cover Area (strict 2:3 proportion fills all height above fixed footer)
             Item {
@@ -375,23 +394,6 @@ Item {
                             font.pixelSize: 10
                         }
                     }
-                }
-            }
-        }
-
-        MouseArea {
-            id: cardMa
-            anchors.fill: parent
-            hoverEnabled: true
-            acceptedButtons: Qt.LeftButton | Qt.RightButton
-            cursorShape: Qt.PointingHandCursor
-            z: 1
-            onClicked: function(mouse) {
-                if (mouse.button === Qt.RightButton) {
-                    var p = mapToItem(null, mouse.x, mouse.y)
-                    card.contextMenuRequested(card.galleryData, p.x, p.y)
-                } else {
-                    card.openDetail(card.galleryData)
                 }
             }
         }

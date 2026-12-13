@@ -13,8 +13,13 @@ Popup {
 
     function openAt(px, py) {
         if (parent) {
+            var estH = 10
+            for (var i = 0; i < actions.length; ++i) {
+                estH += (actions[i] && actions[i].separator ? 9 : 32) + (i > 0 ? 2 : 0)
+            }
+            var h = Math.max(estH, col.implicitHeight + 10)
             x = Math.max(8, Math.min(px, parent.width - width - 8))
-            y = Math.max(8, Math.min(py, parent.height - height - 8))
+            y = Math.max(8, Math.min(py, parent.height - h - 8))
         }
         open()
     }

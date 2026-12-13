@@ -102,6 +102,7 @@ private:
     qint64 m_backupSizeBytes = 0;
     bool m_syncing = false;
     bool m_applyingRemote = false;
+    quint64 m_syncEpoch = 0;
 
     QTimer m_debounceTimer;
     QTimer m_periodicTimer;

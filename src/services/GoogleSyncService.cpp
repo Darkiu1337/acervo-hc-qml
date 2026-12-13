@@ -15,6 +15,9 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonParseError>
+#include <QPointer>
+#include <QSet>
 #include <QUuid>
 
 namespace acervo {
@@ -180,37 +183,45 @@ bool GoogleSyncService::importCredentialsFile(const QString& filePath) {
 
 void GoogleSyncService::signIn() {
     if (!m_client) return;
+    const quint64 epoch = ++m_syncEpoch;
     m_lastError.clear();
     m_statusText = QStringLiteral("Aguardando login no navegador...");
     emit stateChanged();
 
+    QPointer<GoogleSyncService> self(this);
     m_client->startOAuthFlow(effectiveClientId(), effectiveClientSecret(),
-                             [this](bool ok, GoogleTokenBundle b, QString err) {
+                             [self, epoch](bool ok, GoogleTokenBundle b, QString err) {
+                                 if (!self || self->m_syncEpoch != epoch) return;
                                  if (!ok) {
-                                     m_lastError = err;
-                                     m_statusText = QStringLiteral("Falha na autenticação");
-                                     emit stateChanged();
-                                     emit toastMessage(err);
+                                     self->m_lastError = err;
+                                     self->m_statusText = QStringLiteral("Falha na autenticação");
+                                     emit self->stateChanged();
+                                     emit self->toastMessage(err);
                                      return;
                                  }
-                                 m_accessToken = b.accessToken;
-                                 if (!b.refreshToken.isEmpty()) m_refreshToken = b.refreshToken;
-                                 m_expiresAtMs = b.expiresAtMs;
-                                 m_email = b.email;
-                                 m_name = b.name;
-                                 m_picture = b.picture;
-                                 m_statusText = QStringLiteral("Conectado");
-                                 saveAuthState();
-                                 if (m_settings) m_settings->setSyncEnabled(true);
-                                 updatePeriodicTimer();
-                                 emit stateChanged();
-                                 emit toastMessage(QStringLiteral("Google Drive conectado (%1)").arg(m_email));
-                                 syncNow();
+                                 self->m_accessToken = b.accessToken;
+                                 if (!b.refreshToken.isEmpty()) self->m_refreshToken = b.refreshToken;
+                                 self->m_expiresAtMs = b.expiresAtMs;
+                                 self->m_email = b.email;
+                                 self->m_name = b.name;
+                                 self->m_picture = b.picture;
+                                 self->m_statusText = QStringLiteral("Conectado");
+                                 self->saveAuthState();
+                                 if (self->m_settings) self->m_settings->setSyncEnabled(true);
+                                 self->updatePeriodicTimer();
+                                 emit self->stateChanged();
+                                 emit self->toastMessage(QStringLiteral("Google Drive conectado (%1)").arg(self->m_email));
+                                 self->syncNow();
                              });
 }
 
 void GoogleSyncService::signOut() {
-    if (m_client && !m_refreshToken.isEmpty()) m_client->revokeToken(m_refreshToken, [](bool) {});
+    ++m_syncEpoch;
+    m_syncing = false;
+    if (m_client) {
+        m_client->cancelOAuthFlow();
+        if (!m_refreshToken.isEmpty()) m_client->revokeToken(m_refreshToken, [](bool) {});
+    }
     m_accessToken.clear();
     m_refreshToken.clear();
     m_expiresAtMs = 0;
@@ -263,8 +274,20 @@ QJsonObject GoogleSyncService::buildLocalPayload() const {
     if (m_readProgress) {
         QJsonObject rp;
         const auto all = m_readProgress->allProgress();
+        // Use actual stored SQLite utime (if available) instead of fabricating "now"
+        QHash<qint64, qint64> utimeMap;
+        if (m_db) {
+            for (const auto& r : m_db->getConfigsByKey(QStringLiteral("readIndexRecord"))) {
+                const qint64 gid = r.subConfigKey.toLongLong();
+                const QDateTime dt = QDateTime::fromString(r.utime, Qt::ISODate);
+                if (gid > 0 && dt.isValid()) utimeMap.insert(gid, dt.toMSecsSinceEpoch());
+            }
+        }
         for (auto it = all.constBegin(); it != all.constEnd(); ++it) {
-            rp.insert(QString::number(it.key()), QJsonObject{{QStringLiteral("value"), it.value()}, {QStringLiteral("updatedAtMs"), now}});
+            rp.insert(QString::number(it.key()), QJsonObject{
+                {QStringLiteral("value"), it.value()},
+                {QStringLiteral("updatedAtMs"), utimeMap.value(it.key(), 0)},
+            });
         }
         p[QStringLiteral("readProgress")] = rp;
     }
@@ -361,8 +384,41 @@ QJsonObject GoogleSyncService::mergePayloads(const QJsonObject& local, const QJs
             }
         }
         while (seenArr.size() > 2000) seenArr.removeFirst();
-        QJsonObject mw = lw;
+
+        // Merge bookmarks by gid, keeping newer createdAtMs
+        QHash<qint64, QJsonObject> bmMap;
+        QList<qint64> bmOrder;
+        for (const auto& arr : {rw.value(QStringLiteral("bookmarks")).toArray(), lw.value(QStringLiteral("bookmarks")).toArray()}) {
+            for (const auto& v : arr) {
+                if (!v.isObject()) continue;
+                const auto o = v.toObject();
+                const qint64 gid = o.value(QStringLiteral("gid")).toVariant().toLongLong();
+                if (gid <= 0) continue;
+                if (!bmMap.contains(gid)) {
+                    bmOrder.append(gid);
+                    bmMap.insert(gid, o);
+                } else if (o.value(QStringLiteral("createdAtMs")).toVariant().toLongLong() >=
+                           bmMap.value(gid).value(QStringLiteral("createdAtMs")).toVariant().toLongLong()) {
+                    bmMap.insert(gid, o);
+                }
+            }
+        }
+        QJsonArray mergedBms;
+        for (qint64 gid : bmOrder) mergedBms.append(bmMap.value(gid));
+
+        // Pick newer lastAnchor
+        const auto la = lw.value(QStringLiteral("lastAnchor")).toObject();
+        const auto ra = rw.value(QStringLiteral("lastAnchor")).toObject();
+        QJsonObject bestAnchor;
+        const qint64 laTs = la.value(QStringLiteral("createdAtMs")).toVariant().toLongLong();
+        const qint64 raTs = ra.value(QStringLiteral("createdAtMs")).toVariant().toLongLong();
+        if (!la.isEmpty() && laTs >= raTs) bestAnchor = la;
+        else if (!ra.isEmpty()) bestAnchor = ra;
+
+        QJsonObject mw;
         mw[QStringLiteral("seenGids")] = seenArr;
+        mw[QStringLiteral("bookmarks")] = mergedBms;
+        if (!bestAnchor.isEmpty()) mw[QStringLiteral("lastAnchor")] = bestAnchor;
         merged[QStringLiteral("watchedProgress")] = mw;
     }
 
@@ -384,7 +440,21 @@ QJsonObject GoogleSyncService::mergePayloads(const QJsonObject& local, const QJs
         const auto lqs = local.value(QStringLiteral("quickSearch")).toObject();
         for (auto it = lqs.begin(); it != lqs.end(); ++it) qs.insert(it.key(), it.value());
         merged[QStringLiteral("quickSearch")] = qs;
-        merged[QStringLiteral("searchHistory")] = local.value(QStringLiteral("searchHistory"));
+
+        QJsonArray mergedHist;
+        QSet<QString> seenHist;
+        for (const auto& arr : {local.value(QStringLiteral("searchHistory")).toArray(), remote.value(QStringLiteral("searchHistory")).toArray()}) {
+            for (const auto& v : arr) {
+                const QString s = v.toString().trimmed();
+                if (!s.isEmpty() && !seenHist.contains(s)) {
+                    seenHist.insert(s);
+                    mergedHist.append(s);
+                    if (mergedHist.size() >= 60) break;
+                }
+            }
+            if (mergedHist.size() >= 60) break;
+        }
+        merged[QStringLiteral("searchHistory")] = mergedHist;
     }
 
     return merged;
@@ -419,7 +489,16 @@ void GoogleSyncService::applyMergedPayload(const QJsonObject& payload) {
     }
 
     if (catOn(QStringLiteral("watchedProgress")) && m_watchedProgress && payload.contains(QStringLiteral("watchedProgress"))) {
-        m_watchedProgress->importJson(payload.value(QStringLiteral("watchedProgress")).toObject());
+        m_watchedProgress->importJson(payload.value(QStringLiteral("watchedProgress")).toObject(), true);
+    }
+
+    if (catOn(QStringLiteral("history")) && m_history && payload.contains(QStringLiteral("history"))) {
+        for (const auto& v : payload.value(QStringLiteral("history")).toObject().value(QStringLiteral("items")).toArray()) {
+            if (v.isObject()) {
+                const Gallery g = Gallery::fromJson(v.toObject());
+                if (g.gid > 0) m_history->record(g);
+            }
+        }
     }
 
     if (catOn(QStringLiteral("accountsAndCookies")) && m_cookies) {
@@ -429,8 +508,15 @@ void GoogleSyncService::applyMergedPayload(const QJsonObject& payload) {
         if (!xlC.isEmpty() && !m_cookies->isXlecxLoggedIn()) m_cookies->importXlecxCookieString(xlC);
     }
 
-    if (catOn(QStringLiteral("searchAndBlockRules")) && m_quickSearch && payload.contains(QStringLiteral("quickSearch"))) {
-        m_quickSearch->importQuickSearchJson(payload.value(QStringLiteral("quickSearch")).toObject());
+    if (catOn(QStringLiteral("searchAndBlockRules")) && m_quickSearch) {
+        if (payload.contains(QStringLiteral("quickSearch"))) {
+            m_quickSearch->importQuickSearchJson(payload.value(QStringLiteral("quickSearch")).toObject(), true);
+        }
+        if (payload.contains(QStringLiteral("searchHistory"))) {
+            QStringList sh;
+            for (const auto& v : payload.value(QStringLiteral("searchHistory")).toArray()) sh.append(v.toString());
+            m_quickSearch->importSearchHistory(sh, true);
+        }
     }
 
     m_applyingRemote = false;
@@ -442,68 +528,91 @@ void GoogleSyncService::forceDownload() { performSync(QStringLiteral("download")
 
 void GoogleSyncService::performSync(const QString& mode) {
     if (m_syncing || !m_client) return;
+    const quint64 epoch = m_syncEpoch;
     m_syncing = true;
     m_lastError.clear();
     m_statusText = QStringLiteral("Sincronizando...");
     emit stateChanged();
 
-    auto fail = [this](const QString& err) {
-        m_syncing = false;
-        m_lastError = err;
-        m_statusText = QStringLiteral("Erro na sincronização");
-        emit stateChanged();
-        emit toastMessage(QStringLiteral("Google Sync: %1").arg(err));
+    QPointer<GoogleSyncService> self(this);
+    auto fail = [self, epoch](const QString& err) {
+        if (!self || self->m_syncEpoch != epoch) return;
+        self->m_syncing = false;
+        self->m_lastError = err;
+        self->m_statusText = QStringLiteral("Erro na sincronização");
+        emit self->stateChanged();
+        emit self->toastMessage(QStringLiteral("Google Sync: %1").arg(err));
     };
 
-    ensureValidAccessToken([this, mode, fail](bool ok, QString token, QString err) {
+    ensureValidAccessToken([self, epoch, mode, fail](bool ok, QString token, QString err) {
+        if (!self || self->m_syncEpoch != epoch) return;
         if (!ok) { fail(err); return; }
 
-        m_client->listSyncFiles(token, kSyncFileName, [this, mode, token, fail](bool okList, QList<GoogleDriveFileMeta> files, QString errList) {
+        self->m_client->listSyncFiles(token, kSyncFileName, [self, epoch, mode, token, fail](bool okList, QList<GoogleDriveFileMeta> files, QString errList) {
+            if (!self || self->m_syncEpoch != epoch) return;
             if (!okList) { fail(errList); return; }
 
             const QString fileId = files.isEmpty() ? QString() : files.first().id;
-            m_remoteFileId = fileId;
+            self->m_remoteFileId = fileId;
 
-            auto uploadObj = [this, token, fileId, fail](const QJsonObject& obj) {
+            auto uploadObj = [self, epoch, token, fileId, fail](const QJsonObject& obj) {
                 const QByteArray raw = QJsonDocument(obj).toJson(QJsonDocument::Compact);
                 const QByteArray gz = GoogleSyncClient::gzipCompress(raw);
-                m_client->uploadSyncFile(token, fileId, kSyncFileName, gz,
-                                         [this, fail](bool okUp, GoogleDriveFileMeta meta, QString errUp) {
-                                             if (!okUp) { fail(errUp); return; }
-                                             m_remoteFileId = meta.id;
-                                             m_backupSizeBytes = meta.size;
-                                             m_lastSyncTime = QDateTime::currentDateTime().toString(QStringLiteral("dd/MM/yyyy HH:mm"));
-                                             m_statusText = QStringLiteral("Sincronizado");
-                                             m_syncing = false;
-                                             saveAuthState();
-                                             emit stateChanged();
-                                             emit toastMessage(QStringLiteral("Google Drive sincronizado"));
-                                         });
+                self->m_client->uploadSyncFile(token, fileId, kSyncFileName, gz,
+                                               [self, epoch, fail](bool okUp, GoogleDriveFileMeta meta, QString errUp) {
+                                                   if (!self || self->m_syncEpoch != epoch) return;
+                                                   if (!okUp) { fail(errUp); return; }
+                                                   self->m_remoteFileId = meta.id;
+                                                   self->m_backupSizeBytes = meta.size;
+                                                   self->m_lastSyncTime = QDateTime::currentDateTime().toString(QStringLiteral("dd/MM/yyyy HH:mm"));
+                                                   self->m_statusText = QStringLiteral("Sincronizado");
+                                                   self->m_syncing = false;
+                                                   self->saveAuthState();
+                                                   emit self->stateChanged();
+                                                   emit self->toastMessage(QStringLiteral("Google Drive sincronizado"));
+                                               });
             };
 
             if (mode == QLatin1String("upload") || fileId.isEmpty()) {
-                uploadObj(buildLocalPayload());
+                uploadObj(self->buildLocalPayload());
                 return;
             }
 
-            m_client->downloadFile(token, fileId, [this, mode, uploadObj, fail](bool okDl, QByteArray data, QString errDl) {
+            self->m_client->downloadFile(token, fileId, [self, epoch, mode, uploadObj, fail](bool okDl, QByteArray data, QString errDl) {
+                if (!self || self->m_syncEpoch != epoch) return;
                 if (!okDl) { fail(errDl); return; }
                 const QByteArray plain = GoogleSyncClient::gzipDecompress(data);
-                const QJsonObject remoteObj = QJsonDocument::fromJson(plain).object();
-                if (mode == QLatin1String("download")) {
-                    applyMergedPayload(remoteObj);
-                    m_lastSyncTime = QDateTime::currentDateTime().toString(QStringLiteral("dd/MM/yyyy HH:mm"));
-                    m_statusText = QStringLiteral("Baixado da nuvem");
-                    m_syncing = false;
-                    saveAuthState();
-                    emit stateChanged();
-                    emit toastMessage(QStringLiteral("Backup da nuvem restaurado"));
+                if (plain.isEmpty()) {
+                    fail(QStringLiteral("Falha ao descomprimir backup da nuvem (arquivo corrompido ou grande demais)"));
+                    return;
+                }
+                QJsonParseError pe;
+                const QJsonDocument doc = QJsonDocument::fromJson(plain, &pe);
+                if (pe.error != QJsonParseError::NoError || !doc.isObject()) {
+                    fail(QStringLiteral("Backup da nuvem com JSON inválido: %1").arg(pe.errorString()));
+                    return;
+                }
+                const QJsonObject remoteObj = doc.object();
+                const int schemaVer = remoteObj.value(QStringLiteral("schemaVersion")).toInt(0);
+                if (schemaVer <= 0 || schemaVer > 1) {
+                    fail(QStringLiteral("Versão de schema do backup incompatível (%1)").arg(schemaVer));
                     return;
                 }
 
-                const QJsonObject merged = mergePayloads(buildLocalPayload(), remoteObj,
-                                                         m_settings ? m_settings->syncCategories() : QVariantMap{});
-                applyMergedPayload(merged);
+                if (mode == QLatin1String("download")) {
+                    self->applyMergedPayload(remoteObj);
+                    self->m_lastSyncTime = QDateTime::currentDateTime().toString(QStringLiteral("dd/MM/yyyy HH:mm"));
+                    self->m_statusText = QStringLiteral("Baixado da nuvem");
+                    self->m_syncing = false;
+                    self->saveAuthState();
+                    emit self->stateChanged();
+                    emit self->toastMessage(QStringLiteral("Backup da nuvem restaurado"));
+                    return;
+                }
+
+                const QJsonObject merged = mergePayloads(self->buildLocalPayload(), remoteObj,
+                                                         self->m_settings ? self->m_settings->syncCategories() : QVariantMap{});
+                self->applyMergedPayload(merged);
                 uploadObj(merged);
             });
         });

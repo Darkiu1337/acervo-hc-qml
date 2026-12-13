@@ -1,6 +1,6 @@
 #pragma once
 
-#include <QHash>
+#include <QCache>
 #include <QImage>
 #include <QMutex>
 #include <QQuickImageProvider>
@@ -20,7 +20,7 @@ private:
     static QString svgBodyFor(const QString& name, const QString& colorHex);
 
     QMutex m_mutex;
-    QHash<QString, QImage> m_cache;
+    QCache<QString, QImage> m_cache;
 };
 
 } // namespace acervo

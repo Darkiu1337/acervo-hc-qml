@@ -24,7 +24,7 @@ int ReadProgressService::getProgress(qint64 gid) const {
 void ReadProgressService::setProgress(qint64 gid, int pageIndex) {
     if (gid <= 0) return;
     const int clamped = qMax(0, pageIndex);
-    if (m_cache.value(gid, 0) == clamped && clamped > 0) return;
+    if (m_cache.value(gid, 0) == clamped) return;
     if (clamped == 0) {
         m_cache.remove(gid);
         if (m_db) m_db->deleteConfig(QStringLiteral("readIndexRecord"), QString::number(gid));

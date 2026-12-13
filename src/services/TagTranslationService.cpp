@@ -52,10 +52,19 @@ QVariantList TagTranslationService::autocomplete(const QString& query, int limit
         token = token.mid(1);
     }
     const int colon = token.indexOf(QLatin1Char(':'));
+    const QString nsFilter = (colon >= 0) ? token.left(colon).trimmed().toLower() : QString();
     const QString searchPart = (colon >= 0) ? token.mid(colon + 1) : token;
     if (searchPart.size() < 2) return out;
 
-    auto rows = m_db->searchTags(searchPart, limit * 2);
+    auto rows = m_db->searchTags(searchPart, nsFilter.isEmpty() ? limit * 2 : limit * 6);
+    if (!nsFilter.isEmpty()) {
+        rows.erase(std::remove_if(rows.begin(), rows.end(),
+                                  [&nsFilter](const TagTranslationRow& r) {
+                                      return r.ns.compare(nsFilter, Qt::CaseInsensitive) != 0 &&
+                                             r.translatedNamespace.compare(nsFilter, Qt::CaseInsensitive) != 0;
+                                  }),
+                   rows.end());
+    }
     QStringList countKeys;
     for (const auto& r : rows) countKeys.append(r.ns + QLatin1Char(':') + r.key);
     const auto counts = m_db->lookupTagCounts(countKeys);
@@ -107,16 +116,33 @@ void TagTranslationService::updateDatabase() {
             static const QRegularExpression stripHtml(QStringLiteral(R"(<[^>]+>)"));
             QList<TagTranslationRow> rows;
             const auto dataArr = root.value(QStringLiteral("data")).toArray();
+            // Build namespace translation lookup from "rows" section if present
+            QHash<QString, QString> nsTransMap;
+            for (const auto& nsVal : dataArr) {
+                const auto nsObj = nsVal.toObject();
+                if (nsObj.value(QStringLiteral("namespace")).toString() == QLatin1String("rows")) {
+                    const auto mapObj = nsObj.value(QStringLiteral("data")).toObject();
+                    for (auto it = mapObj.begin(); it != mapObj.end(); ++it) {
+                        QString nm = it.value().toObject().value(QStringLiteral("name")).toString();
+                        nm.remove(stripHtml);
+                        if (!nm.isEmpty()) nsTransMap.insert(it.key(), nm);
+                    }
+                    break;
+                }
+            }
             for (const auto& nsVal : dataArr) {
                 const auto nsObj = nsVal.toObject();
                 const QString ns = nsObj.value(QStringLiteral("namespace")).toString();
+                if (ns == QLatin1String("rows")) continue;
+                QString frontName = nsObj.value(QStringLiteral("frontMatters")).toObject().value(QStringLiteral("name")).toString();
+                const QString translatedNs = nsTransMap.value(ns, frontName.isEmpty() ? ns : frontName);
                 const auto mapObj = nsObj.value(QStringLiteral("data")).toObject();
                 for (auto it = mapObj.begin(); it != mapObj.end(); ++it) {
                     const auto to = it.value().toObject();
                     TagTranslationRow r;
                     r.ns = ns;
                     r.key = it.key();
-                    r.translatedNamespace = ns;
+                    r.translatedNamespace = translatedNs;
                     r.fullTagName = to.value(QStringLiteral("name")).toString();
                     r.tagName = r.fullTagName;
                     r.tagName.remove(stripHtml);

@@ -48,7 +48,7 @@ public:
     QVariantMap lastAnchorVariant() const;
 
     QJsonObject exportJson() const;
-    void importJson(const QJsonObject& o);
+    void importJson(const QJsonObject& o, bool persist = true);
 
 signals:
     void changed();

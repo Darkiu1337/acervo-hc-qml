@@ -46,17 +46,22 @@ QColor OmarchyTheme::accent() const {
 }
 
 void OmarchyTheme::setupWatcher() {
+    if (!m_watcher.files().isEmpty()) m_watcher.removePaths(m_watcher.files());
+    if (!m_watcher.directories().isEmpty()) m_watcher.removePaths(m_watcher.directories());
+    if (m_themeMode != QLatin1String("omarchy")) return;
+
     const QString home = QDir::homePath();
     const QStringList candidates = {
         home + QStringLiteral("/.local/state/omarchy/current"),
         home + QStringLiteral("/.local/state/omarchy/current/theme"),
         home + QStringLiteral("/.local/state/omarchy/current/theme.generation"),
         home + QStringLiteral("/.local/state/omarchy/current/theme/colors.toml"),
+        home + QStringLiteral("/.config/omarchy/current"),
         home + QStringLiteral("/.config/omarchy/current/theme"),
         home + QStringLiteral("/.config/omarchy/current/theme/colors.toml"),
     };
     for (const QString& p : candidates) {
-        if (QFileInfo::exists(p) && !m_watcher.files().contains(p) && !m_watcher.directories().contains(p)) {
+        if (QFileInfo::exists(p)) {
             m_watcher.addPath(p);
         }
     }
@@ -149,12 +154,28 @@ bool OmarchyTheme::loadFromToml(const QString& path) {
         m_isDark = m_background.lightnessF() < 0.5;
     }
 
+    if (!m_isDark) {
+        const QColor parsedBg = m_background;
+        applyBuiltInLight();
+        m_background = parsedBg;
+    }
+
+    auto liftColor = [](const QColor& c, int delta) -> QColor {
+        return QColor(qBound(0, c.red() + delta, 255),
+                      qBound(0, c.green() + delta, 255),
+                      qBound(0, c.blue() + delta, 255));
+    };
+
     m_darkBackground = readColor(QStringLiteral("dark_background"), m_isDark ? m_background.darker(118) : m_background.darker(105));
     m_darkerBackground = readColor(QStringLiteral("darker_background"), m_isDark ? m_background.darker(145) : m_background.darker(110));
-    m_lighterBackground = readColor(QStringLiteral("lighter_background"), m_isDark ? m_background.lighter(135) : QColor(QStringLiteral("#ffffff")));
+    m_lighterBackground = readColor(QStringLiteral("lighter_background"),
+                                    m_isDark ? (m_background.lightness() < 12 ? liftColor(m_background, 20) : m_background.lighter(135))
+                                             : QColor(QStringLiteral("#ffffff")));
 
     m_foreground = readColor(QStringLiteral("foreground"), m_foreground);
-    m_darkForeground = readColor(QStringLiteral("dark_foreground"), m_isDark ? m_foreground.darker(150) : m_foreground.lighter(150));
+    m_darkForeground = readColor(QStringLiteral("dark_foreground"),
+                                 m_isDark ? m_foreground.darker(150)
+                                          : (m_foreground.lightness() < 12 ? liftColor(m_foreground, 75) : m_foreground.lighter(150)));
     m_lightForeground = readColor(QStringLiteral("light_foreground"), m_foreground);
     m_brightForeground = readColor(QStringLiteral("bright_foreground"), m_isDark ? QColor(QStringLiteral("#ffffff")) : QColor(QStringLiteral("#000000")));
 
@@ -178,9 +199,11 @@ void OmarchyTheme::reload() {
     if (m_themeMode == QLatin1String("dark")) {
         applyBuiltInDark();
         m_themeName = QStringLiteral("Acervo Obsidian");
+        setupWatcher();
     } else if (m_themeMode == QLatin1String("light")) {
         applyBuiltInLight();
         m_themeName = QStringLiteral("Acervo Paper");
+        setupWatcher();
     } else {
         applyBuiltInDark();
         const QString home = QDir::homePath();

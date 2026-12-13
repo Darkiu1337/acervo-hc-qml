@@ -91,15 +91,23 @@ QStringList Logger::listLogFiles() const {
 
 QString Logger::readLogFile(const QString& relativePath, int maxBytes) const {
     QMutexLocker lock(&m_mutex);
-    if (relativePath.contains(QStringLiteral(".."))) {
+    if (relativePath.isEmpty() || QDir::isAbsolutePath(relativePath) || relativePath.contains(QStringLiteral(".."))) {
         return {};
     }
-    QFile file(QDir(AppPaths::instance().logsDir()).filePath(relativePath));
+    const QString canonicalRoot = QFileInfo(AppPaths::instance().logsDir()).canonicalFilePath();
+    if (canonicalRoot.isEmpty()) return {};
+    const QString candidate = QDir(canonicalRoot).filePath(relativePath);
+    const QString canonicalFile = QFileInfo(candidate).canonicalFilePath();
+    if (canonicalFile.isEmpty() || !canonicalFile.startsWith(canonicalRoot + QLatin1Char('/'))) {
+        return {};
+    }
+    QFile file(canonicalFile);
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
         return {};
     }
-    if (file.size() > maxBytes) {
-        file.seek(file.size() - maxBytes);
+    const int cappedBytes = qBound(1024, maxBytes, 2 * 1024 * 1024);
+    if (file.size() > cappedBytes) {
+        file.seek(file.size() - cappedBytes);
     }
     return QString::fromUtf8(file.readAll());
 }

@@ -84,12 +84,25 @@ Rectangle {
 
         Flickable {
             id: flick
+            property bool showAllCommentsExpanded: false
             Layout.fillWidth: true
             Layout.fillHeight: true
             contentWidth: width
             contentHeight: contentCol.implicitHeight + 28
             clip: true
             boundsBehavior: Flickable.StopAtBounds
+
+            Connections {
+                target: Detail
+                function onDetailChanged() {
+                    if (flick.lastGid !== (Detail.detail.gid || 0)) {
+                        flick.lastGid = Detail.detail.gid || 0
+                        flick.contentY = 0
+                        flick.showAllCommentsExpanded = false
+                    }
+                }
+            }
+            property var lastGid: 0
 
             ScrollBar.vertical: ScrollBar {
                 policy: ScrollBar.AsNeeded
@@ -390,7 +403,7 @@ Rectangle {
                     }
 
                     Repeater {
-                        model: Detail.comments.slice(0, 12)
+                        model: (Settings.showAllComments || flick.showAllCommentsExpanded) ? Detail.comments : Detail.comments.slice(0, 12)
                         delegate: Rectangle {
                             Layout.fillWidth: true
                             Layout.preferredHeight: cCol.implicitHeight + 16
@@ -428,6 +441,15 @@ Rectangle {
                                 }
                             }
                         }
+                    }
+
+                    AppButton {
+                        visible: !Settings.showAllComments && !flick.showAllCommentsExpanded && Detail.comments.length > 12
+                        Layout.fillWidth: true
+                        variant: "secondary"
+                        compact: true
+                        text: "Mostrar todos os " + Detail.comments.length + " comentários"
+                        onClicked: flick.showAllCommentsExpanded = true
                     }
                 }
 

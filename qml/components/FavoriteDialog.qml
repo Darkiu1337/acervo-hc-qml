@@ -11,10 +11,23 @@ DialogShell {
     property int selectedSlot: 0
 
     function openPicker() {
-        Detail.loadFavoritePopup()
         selectedSlot = Math.max(0, Detail.detail.favoriteTagIndex || 0)
-        noteField.text = Detail.favoritePopup.currentNote || ""
+        noteField.text = ""
+        Detail.loadFavoritePopup()
         open = true
+    }
+
+    Connections {
+        target: Detail
+        function onExtraChanged() {
+            if (!dlg.open) return
+            if (Detail.favoritePopup.currentNote !== undefined) {
+                noteField.text = Detail.favoritePopup.currentNote || ""
+            }
+            if (Detail.favoritePopup.currentSlot !== undefined && Detail.favoritePopup.currentSlot >= 0) {
+                dlg.selectedSlot = Detail.favoritePopup.currentSlot
+            }
+        }
     }
 
     GridLayout {

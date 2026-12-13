@@ -65,7 +65,7 @@ void ReaderPageModel::updatePageState(int pageIndex, const QString& imageUrl, co
             m_slots[i].status = status;
             m_slots[i].errorMessage = errorMsg;
             if (w > 0 && h > 0) {
-                m_slots[i].width = w;
+                m_slots[i].width = m_slots[i].splitHalf.isEmpty() ? w : qMax(1, w / 2);
                 m_slots[i].height = h;
                 m_slots[i].isSpread = (w > h);
             }
@@ -74,7 +74,12 @@ void ReaderPageModel::updatePageState(int pageIndex, const QString& imageUrl, co
         }
         if (m_slots[i].secondPageIndex == pageIndex) {
             if (!imageUrl.isEmpty()) m_slots[i].secondImageUrl = imageUrl;
-            if (m_slots[i].status != QLatin1String("ready")) m_slots[i].status = status;
+            if (status == QLatin1String("error") && m_slots[i].status != QLatin1String("error")) {
+                m_slots[i].errorMessage = errorMsg;
+            } else if (m_slots[i].status == QLatin1String("idle")) {
+                m_slots[i].status = status;
+            }
+            if (upscaled) m_slots[i].isUpscaled = true;
             changed = true;
         }
         if (changed) {

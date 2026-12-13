@@ -1,6 +1,7 @@
 #include "CookieJar.h"
 #include "../core/DatabaseManager.h"
 
+#include <QDateTime>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
@@ -72,12 +73,13 @@ void CookieJar::setEhProfile(const QString& userName, const QString& avatarUrl) 
     emit authChanged();
 }
 
-QString CookieJar::ehCookieHeader() const {
+QString CookieJar::ehCookieHeader(bool includeIgneous) const {
     QStringList parts;
     parts.append(QStringLiteral("nw=1"));
     parts.append(QStringLiteral("datatags=1"));
     for (auto it = m_ehCookies.constBegin(); it != m_ehCookies.constEnd(); ++it) {
         if (it.key() == QLatin1String("nw") || it.key() == QLatin1String("datatags")) continue;
+        if (!includeIgneous && it.key() == QLatin1String("igneous")) continue;
         if (!it.value().isEmpty()) {
             parts.append(it.key() + QLatin1Char('=') + it.value());
         }
@@ -105,6 +107,11 @@ bool CookieJar::importEhCookieString(const QString& raw) {
     const auto hashM = hashRe.match(raw);
     if (!idM.hasMatch() || !hashM.hasMatch()) return false;
 
+    // Reset previous account cookies/profile so switching accounts never mixes sessions
+    m_ehCookies.clear();
+    m_ehUserName.clear();
+    m_ehAvatarUrl.clear();
+
     m_ehCookies.insert(QStringLiteral("ipb_member_id"), idM.captured(1));
     m_ehCookies.insert(QStringLiteral("ipb_pass_hash"), hashM.captured(1));
     if (const auto igM = igRe.match(raw); igM.hasMatch()) {
@@ -123,17 +130,19 @@ bool CookieJar::importEhCookieString(const QString& raw) {
 
 void CookieJar::storeEhCookies(const QList<QNetworkCookie>& cookies) {
     bool modified = false;
+    const QDateTime nowUtc = QDateTime::currentDateTimeUtc();
     for (const QNetworkCookie& c : cookies) {
         const QString name = QString::fromUtf8(c.name());
         const QString val = QString::fromUtf8(c.value());
         if (name == QLatin1String("__utmp") || name == QLatin1String("nw") || name == QLatin1String("datatags")) {
             continue;
         }
+        const bool expired = !c.isSessionCookie() && c.expirationDate().isValid() && c.expirationDate() <= nowUtc;
         if (name == QLatin1String("igneous") &&
-            (val.isEmpty() || val == QLatin1String("mystery") || val == QLatin1String("deleted"))) {
+            (val.isEmpty() || val == QLatin1String("mystery") || val == QLatin1String("deleted") || expired)) {
             continue;
         }
-        if (val.isEmpty() || val == QLatin1String("deleted")) {
+        if (val.isEmpty() || val == QLatin1String("deleted") || expired) {
             if (m_ehCookies.remove(name) > 0) modified = true;
         } else if (m_ehCookies.value(name) != val) {
             m_ehCookies.insert(name, val);
@@ -210,6 +219,7 @@ bool CookieJar::importXlecxCookieString(const QString& raw) {
         return false;
     }
     m_xlecxCookies = found;
+    m_xlecxUserName.clear();
     saveXlecx();
     emit authChanged();
     return true;

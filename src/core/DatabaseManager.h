@@ -120,7 +120,10 @@ public:
 
     bool open(const QString& dbPath);
     void close();
-    bool isOpen() const { return m_db != nullptr; }
+    bool isOpen() const {
+        std::lock_guard lock(m_mutex);
+        return m_db != nullptr;
+    }
 
     // Non-destructive import from legacy Flutter acervo_hc.gs JSON store if keys are absent.
     void importLegacyGetStorageIfNeeded(const QString& gsPath);
@@ -176,6 +179,7 @@ public:
 
     QList<DownloadedImageRow> getGalleryImages(qint64 gid) const;
     int countDownloadedImages(qint64 gid) const;
+    QHash<qint64, int> countAllDownloadedImages() const;
     bool upsertDownloadedImage(const DownloadedImageRow& row);
     bool deleteGalleryImages(qint64 gid);
 

@@ -1,6 +1,7 @@
 #include "AppPaths.h"
 
 #include <QDir>
+#include <QFile>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QtGlobal>
@@ -33,12 +34,17 @@ void AppPaths::init() {
 
     QDir().mkpath(m_dataDir);
     QDir().mkpath(m_cacheDir);
+    // Restrict private user data and cache directories to owner-only (0700)
+    const auto ownerDirPerms = QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner;
+    QFile::setPermissions(m_dataDir, ownerDirPerms);
+    QFile::setPermissions(m_cacheDir, ownerDirPerms);
     QDir().mkpath(defaultDownloadDir());
     QDir().mkpath(defaultLocalGalleryDir());
     QDir().mkpath(defaultSaveDir());
     QDir().mkpath(imageCacheDir());
     QDir().mkpath(neuralModelsDir());
     QDir().mkpath(neuralUpscaleCacheDir());
+    QDir().mkpath(externalViewerTempDir());
     QDir().mkpath(logsDir());
 }
 
@@ -75,7 +81,7 @@ QString AppPaths::neuralUpscaleCacheDir() const {
 }
 
 QString AppPaths::externalViewerTempDir() const {
-    return QDir(QDir::tempPath()).filePath(QStringLiteral("acervo_hc_viewer"));
+    return QDir(m_cacheDir).filePath(QStringLiteral("external_viewer"));
 }
 
 QString AppPaths::logsDir() const {
@@ -96,12 +102,17 @@ QString AppPaths::sanitizeFileName(const QString& raw, int maxUtf8Bytes) {
         return cleaned;
     }
 
+    if (maxUtf8Bytes <= 0) {
+        return QStringLiteral("gallery");
+    }
+
     // Truncate cleanly at UTF-8 codepoint boundary.
     int len = maxUtf8Bytes;
     while (len > 0 && (static_cast<unsigned char>(utf8[len]) & 0xC0) == 0x80) {
         --len;
     }
-    return QString::fromUtf8(utf8.left(len)).trimmed();
+    const QString result = QString::fromUtf8(utf8.left(len)).trimmed();
+    return result.isEmpty() ? QStringLiteral("gallery") : result;
 }
 
 } // namespace acervo

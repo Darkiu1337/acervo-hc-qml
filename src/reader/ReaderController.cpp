@@ -47,33 +47,47 @@ ReaderController::ReaderController(DatabaseManager* db, SettingsManager* setting
         });
         connect(m_settings, &SettingsManager::neuralSettingsChanged, this, [this]() {
             if (!m_active) return;
+            for (auto& p : m_pages) p.upscaledPath.clear();
+            rebuildSlots();
             emit upscaleStateChanged();
             if (neuralEffectiveEnabled()) preloadAround(m_currentPage);
         });
     }
 }
 
+ReaderController::~ReaderController() {
+    if (m_active) {
+        flushProgress();
+        saveSpreadFlags();
+    }
+}
+
+int ReaderController::effectiveReadDirection() const {
+    if (m_sessionDirectionOverride >= 0) return m_sessionDirectionOverride;
+    return m_settings ? m_settings->readDirection() : 0;
+}
+
 bool ReaderController::isRtl() const {
-    const int d = m_settings ? m_settings->readDirection() : 0;
+    const int d = effectiveReadDirection();
     return d == 1 || d == 3 || d == 5 || d == 8;
 }
 
 bool ReaderController::isVertical() const {
-    return (m_settings ? m_settings->readDirection() : 0) == 6;
+    return effectiveReadDirection() == 6;
 }
 
 bool ReaderController::isDoubleColumn() const {
-    const int d = m_settings ? m_settings->readDirection() : 0;
+    const int d = effectiveReadDirection();
     return d == 4 || d == 5;
 }
 
 bool ReaderController::isHorizontalList() const {
-    const int d = m_settings ? m_settings->readDirection() : 0;
+    const int d = effectiveReadDirection();
     return d == 7 || d == 8;
 }
 
 bool ReaderController::isFitWidth() const {
-    const int d = m_settings ? m_settings->readDirection() : 0;
+    const int d = effectiveReadDirection();
     return d == 2 || d == 3;
 }
 
@@ -163,13 +177,15 @@ void ReaderController::openOnline(const GalleryDetail& detail, int startPage) {
                           ? 40
                           : 20;
     m_fetchedThumbPages.clear();
+    m_pendingThumbWaiters.clear();
     m_fetchedThumbPages.insert(detail.thumbnailsCurrentPage);
+    m_sessionDirectionOverride = -1;
 
-    // Auto-detect webtoon tag if enabled
+    // Auto-detect webtoon tag per-session (without mutating global Settings::readDirection)
     if (m_settings && m_settings->autoDetectWebtoon()) {
         for (const auto& t : detail.fullTags) {
             if (t.key.compare(QStringLiteral("webtoon"), Qt::CaseInsensitive) == 0) {
-                m_settings->setReadDirection(6);
+                m_sessionDirectionOverride = 6;
                 break;
             }
         }
@@ -254,6 +270,8 @@ void ReaderController::openLocalFiles(qint64 gid, const QString& title, const QS
     m_totalPages = static_cast<int>(filePaths.size());
     m_rawThumbs.clear();
     m_fetchedThumbPages.clear();
+    m_pendingThumbWaiters.clear();
+    m_sessionDirectionOverride = -1;
 
     loadSpreadFlags();
     m_pages.clear();
@@ -266,11 +284,13 @@ void ReaderController::openLocalFiles(qint64 gid, const QString& title, const QS
         pe.status = QStringLiteral("ready");
         QImageReader ir(pe.localPath);
         ir.setDecideFormatFromContent(true);
+        ir.setAutoTransform(true);
         const QSize sz = ir.size();
         if (sz.isValid()) {
-            pe.width = sz.width();
-            pe.height = sz.height();
-            pe.isSpread = (sz.width() > sz.height());
+            const bool swapDims = (ir.transformation() & QImageIOHandler::TransformationRotate90) != 0;
+            pe.width = swapDims ? sz.height() : sz.width();
+            pe.height = swapDims ? sz.width() : sz.height();
+            pe.isSpread = (pe.width > pe.height);
             if (pe.isSpread) m_spreadPages.insert(i);
         }
     }
@@ -349,7 +369,9 @@ void ReaderController::rebuildSlots() {
 
             if (p1.isSpread) {
                 slotsList.append(std::move(slot));
-                isolateNext = firstAlone;
+                // Do not re-isolate subsequent pages after mid-chapter spreads;
+                // firstPageAlone applies only to page 0 (cover).
+                isolateNext = false;
                 ++i;
                 continue;
             }
@@ -406,8 +428,28 @@ void ReaderController::rebuildSlots() {
         }
     }
 
+    // Preserve current splitHalf across background spread rebuilds
+    QString prevHalf;
+    if (m_currentSlot >= 0 && m_currentSlot < m_pageModel.slotsList().size()) {
+        prevHalf = m_pageModel.slotsList().at(m_currentSlot).splitHalf;
+    }
+    const int oldSlot = m_currentSlot;
     m_pageModel.setSlots(slotsList);
-    m_currentSlot = m_pageModel.slotIndexForPage(m_currentPage);
+    int newSlot = m_pageModel.slotIndexForPage(m_currentPage);
+    if (!prevHalf.isEmpty()) {
+        const auto& sl = m_pageModel.slotsList();
+        for (int i = 0; i < sl.size(); ++i) {
+            if (sl.at(i).pageIndex == m_currentPage && sl.at(i).splitHalf == prevHalf) {
+                newSlot = i;
+                break;
+            }
+        }
+    }
+    m_currentSlot = newSlot;
+    if (m_currentSlot != oldSlot) {
+        emit currentPageChanged();
+        emit activeSlotChanged();
+    }
 }
 
 void ReaderController::goToPage(int pageIndex) {
@@ -503,7 +545,15 @@ void ReaderController::toggleSplitWidePages() {
 }
 
 void ReaderController::setReadDirection(int dir) {
-    if (m_settings) m_settings->setReadDirection(dir);
+    m_sessionDirectionOverride = -1;
+    if (m_settings) {
+        const bool same = (m_settings->readDirection() == dir);
+        m_settings->setReadDirection(dir);
+        if (same && m_active) {
+            rebuildSlots();
+            emit layoutChanged();
+        }
+    }
 }
 
 void ReaderController::preloadAround(int centerPage) {
@@ -541,12 +591,28 @@ void ReaderController::ensureThumbnailsForPage(int pageIndex, bool loadPageAfter
     if (pageIndex < 0 || pageIndex >= m_pages.size()) return;
     const int perPage = qMax(20, m_thumbsPerPage);
     const int thumbPage = pageIndex / perPage;
+    if (loadPageAfter) {
+        m_pendingThumbWaiters[thumbPage].insert(pageIndex);
+    }
     if (m_fetchedThumbPages.contains(thumbPage)) return;
     m_fetchedThumbPages.insert(thumbPage);
 
     const int gen = m_generation;
-    m_eh->fetchDetail(m_galleryUrl, thumbPage, false, false, [this, gen, pageIndex, loadPageAfter](std::optional<GalleryDetail> det, QString) {
-        if (gen != m_generation || !det.has_value()) return;
+    m_eh->fetchDetail(m_galleryUrl, thumbPage, false, false, [this, gen, thumbPage](std::optional<GalleryDetail> det, QString) {
+        if (gen != m_generation) return;
+        const QSet<int> waiters = m_pendingThumbWaiters.take(thumbPage);
+        if (!det.has_value()) {
+            // Allow future retries instead of permanently bricking this thumbnail batch
+            m_fetchedThumbPages.remove(thumbPage);
+            for (int pIdx : waiters) {
+                if (pIdx >= 0 && pIdx < m_pages.size() && m_pages[pIdx].status == QLatin1String("loading")) {
+                    m_pages[pIdx].status = QStringLiteral("error");
+                    m_pages[pIdx].error = QStringLiteral("Falha ao carregar índice de páginas");
+                    m_pageModel.updatePageState(pIdx, {}, m_pages[pIdx].status, m_pages[pIdx].error, 0, 0, false);
+                }
+            }
+            return;
+        }
         bool updated = false;
         for (const auto& th : det->thumbnails) {
             if (th.pageIndex >= 0 && th.pageIndex < m_pages.size()) {
@@ -559,7 +625,9 @@ void ReaderController::ensureThumbnailsForPage(int pageIndex, bool loadPageAfter
             }
         }
         if (updated) emit thumbnailsChanged();
-        if (loadPageAfter) ensurePageLoaded(pageIndex);
+        for (int pIdx : waiters) {
+            ensurePageLoaded(pIdx);
+        }
     });
 }
 
@@ -621,12 +689,14 @@ void ReaderController::ensurePageLoaded(int pageIndex, bool forceReload) {
                 p2.status = QStringLiteral("ready");
                 QImageReader ir(diskPath);
                 ir.setDecideFormatFromContent(true);
+                ir.setAutoTransform(true);
                 const QSize sz = ir.size();
                 bool spreadChanged = false;
                 if (sz.isValid()) {
-                    p2.width = sz.width();
-                    p2.height = sz.height();
-                    const bool nowSpread = (sz.width() > sz.height());
+                    const bool swapDims = (ir.transformation() & QImageIOHandler::TransformationRotate90) != 0;
+                    p2.width = swapDims ? sz.height() : sz.width();
+                    p2.height = swapDims ? sz.width() : sz.height();
+                    const bool nowSpread = (p2.width > p2.height);
                     if (nowSpread != p2.isSpread) {
                         p2.isSpread = nowSpread;
                         if (nowSpread) m_spreadPages.insert(pageIndex);
@@ -662,6 +732,10 @@ void ReaderController::ensurePageLoaded(int pageIndex, bool forceReload) {
             }
             finishWithImageUrl(info.imageUrl, info.originalImageUrl, info.reloadKey, info.width, info.height);
         });
+    } else {
+        pe.status = QStringLiteral("error");
+        pe.error = QStringLiteral("URL da imagem indisponível");
+        m_pageModel.updatePageState(pageIndex, {}, pe.status, pe.error, 0, 0, false);
     }
 }
 
@@ -671,7 +745,7 @@ void ReaderController::requestNeuralIfNeeded(int pageIndex) {
     if (pe.localPath.isEmpty()) return;
 
     const int gen = m_generation;
-    const QString srcKey = QStringLiteral("%1_%2_%3").arg(m_gid).arg(pageIndex).arg(QFileInfo(pe.localPath).fileName());
+    const QString srcKey = QStringLiteral("%1_%2_%3_%4").arg(m_gid).arg(pageIndex).arg(m_reloadSalt).arg(QFileInfo(pe.localPath).fileName());
     m_neural->enqueuePage(gen, pageIndex, srcKey, pe.localPath, QImage(), [this, gen, pageIndex](const QString& outPath) {
         if (gen != m_generation || pageIndex >= m_pages.size() || outPath.isEmpty()) return;
         m_pages[pageIndex].upscaledPath = outPath;
@@ -684,6 +758,7 @@ void ReaderController::requestNeuralIfNeeded(int pageIndex) {
 
 void ReaderController::reloadPage(int pageIndex) {
     if (pageIndex < 0 || pageIndex >= m_pages.size()) return;
+    ++m_reloadSalt;
     m_pages[pageIndex].localPath.clear();
     m_pages[pageIndex].upscaledPath.clear();
     m_pages[pageIndex].status = QStringLiteral("idle");
@@ -710,10 +785,41 @@ void ReaderController::savePage(int pageIndex, bool original) {
     const auto& pe = m_pages.at(pageIndex);
     const QString saveDir = m_settings ? m_settings->singleImageSavePath() : AppPaths::instance().defaultSaveDir();
     QDir().mkpath(saveDir);
-    const QString dest = QDir(saveDir).filePath(QStringLiteral("%1_p%2.png").arg(m_gid).arg(pageIndex + 1));
 
-    if (!original && !pe.localPath.isEmpty() && QFile::exists(pe.localPath)) {
-        const QString src = !pe.upscaledPath.isEmpty() && neuralEffectiveEnabled() ? pe.upscaledPath : pe.localPath;
+    auto detectExt = [](const QString& filePath) -> QString {
+        QImageReader ir(filePath);
+        ir.setDecideFormatFromContent(true);
+        const QByteArray fmt = ir.format().toLower();
+        if (fmt == "jpeg" || fmt == "jpg") return QStringLiteral("jpg");
+        if (!fmt.isEmpty()) return QString::fromLatin1(fmt);
+        const QString suf = QFileInfo(filePath).suffix().toLower();
+        return suf.isEmpty() ? QStringLiteral("png") : suf;
+    };
+
+    if (original && !pe.originalImageUrl.isEmpty() && m_imageCache) {
+        emit toastMessage(QStringLiteral("Baixando imagem original..."));
+        const qint64 gid = m_gid;
+        m_imageCache->fetchToDisk(pe.originalImageUrl, m_source, [this, gid, pageIndex, saveDir, detectExt](bool ok, const QString& diskPath, const QString& err) {
+            if (!ok || diskPath.isEmpty() || !QFile::exists(diskPath)) {
+                emit toastMessage(err.isEmpty() ? QStringLiteral("Falha ao baixar imagem original") : err);
+                return;
+            }
+            const QString ext = detectExt(diskPath);
+            const QString dest = QDir(saveDir).filePath(QStringLiteral("%1_p%2_orig.%3").arg(gid).arg(pageIndex + 1).arg(ext));
+            QFile::remove(dest);
+            if (QFile::copy(diskPath, dest)) {
+                emit toastMessage(QStringLiteral("Original salvo em %1").arg(dest));
+            } else {
+                emit toastMessage(QStringLiteral("Falha ao salvar imagem original"));
+            }
+        });
+        return;
+    }
+
+    if (!pe.localPath.isEmpty() && QFile::exists(pe.localPath)) {
+        const QString src = (!original && !pe.upscaledPath.isEmpty() && neuralEffectiveEnabled()) ? pe.upscaledPath : pe.localPath;
+        const QString ext = detectExt(src);
+        const QString dest = QDir(saveDir).filePath(QStringLiteral("%1_p%2.%3").arg(m_gid).arg(pageIndex + 1).arg(ext));
         QFile::remove(dest);
         if (QFile::copy(src, dest)) {
             emit toastMessage(QStringLiteral("Salvo em %1").arg(dest));
@@ -731,7 +837,17 @@ void ReaderController::openCurrentInExternalViewer() {
         }
         return;
     }
-    m_externalViewer->openOnlineGallery(m_gid, m_source, m_rawThumbs, m_currentPage);
+    // Build full thumbnail list from m_pages so pages past batch 0 are included
+    QList<GalleryThumbnail> allPages;
+    allPages.reserve(m_pages.size());
+    for (const auto& p : m_pages) {
+        GalleryThumbnail th;
+        th.pageIndex = p.pageIndex;
+        th.href = p.href;
+        th.fullUrl = p.resolvedImageUrl;
+        allPages.append(std::move(th));
+    }
+    m_externalViewer->openOnlineGallery(m_gid, m_source, allPages.isEmpty() ? m_rawThumbs : allPages, m_currentPage);
 }
 
 void ReaderController::flushProgress() {

@@ -32,10 +32,15 @@ signals:
 private:
     static QString hashPasswordMd5(const QString& plain);
     static QString hashPasswordSha256(const QString& plain);
+    static QString hashPasswordPbkdf2(const QString& plain);
+    static bool verifyPbkdf2(const QString& plain, const QString& stored);
+    static bool constantTimeEquals(const QByteArray& a, const QByteArray& b);
 
     SettingsManager* m_settings = nullptr;
     bool m_locked = false;
     bool m_blurred = false;
+    int m_failedAttempts = 0;
+    qint64 m_lockoutUntilMs = 0;
     QTimer m_inactiveTimer;
 };
 

@@ -34,17 +34,21 @@ DetailController::DetailController(SettingsManager* settings, EHClient* eh, Xlec
       m_downloads(downloads), m_externalViewer(externalViewer), m_reader(reader), m_browse(browse) {
     if (m_readProgress) {
         connect(m_readProgress, &ReadProgressService::progressChanged, this, [this](qint64 gid, int) {
-            if (m_open && gid == m_detail.gallery.gid) emit detailChanged();
+            // Emit lightweight flagsChanged (NOT detailChanged) so Reader page turns don't rebuild DetailPanel!
+            if (m_open && gid == m_detail.gallery.gid) emit flagsChanged();
         });
     }
     if (m_alreadyRead) {
         connect(m_alreadyRead, &AlreadyReadService::changed, this, [this]() {
-            if (m_open) emit detailChanged();
+            if (m_open) emit flagsChanged();
         });
     }
     if (m_downloads) {
         connect(m_downloads, &DownloadService::galleryDownloadStateChanged, this, [this](qint64 gid, bool) {
-            if (m_open && gid == m_detail.gallery.gid) emit detailChanged();
+            if (m_open && gid == m_detail.gallery.gid) {
+                emit flagsChanged();
+                emit detailChanged();
+            }
         });
     }
 }
@@ -140,12 +144,17 @@ void DetailController::openGallery(const QVariantMap& galleryMap, bool fromWatch
         m_watchedProgress->setLastAnchor(g.gid, g.title, g.coverUrl);
     }
 
+    ++m_sessionGen;
     m_isLocalArchivePreview = false;
     m_localPreviewFiles.clear();
     m_detail = GalleryDetail{};
     m_detail.gallery = g;
     m_torrents.clear();
     m_archiveInfo = GalleryArchiveInfo{};
+    m_favPopup.clear();
+    m_loadingMoreThumbs = false;
+    m_loadingTorrents = false;
+    m_loadingArchive = false;
     m_selectedTags.clear();
     m_multiSelectTags = false;
     m_nextThumbPage = 1;
@@ -153,6 +162,8 @@ void DetailController::openGallery(const QVariantMap& galleryMap, bool fromWatch
     m_error.clear();
     emit stateChanged();
     emit detailChanged();
+    emit flagsChanged();
+    emit extraChanged();
     emit tagSelectionChanged();
 
     fetchCurrent(false);
@@ -180,6 +191,7 @@ void DetailController::openArchivePreview(qint64 gid) {
         emit toastMessage(QStringLiteral("Arquivo ainda não extraído"));
         return;
     }
+    ++m_sessionGen;
     m_isLocalArchivePreview = true;
     m_localPreviewMode = QStringLiteral("archive");
     m_localPreviewFiles = imgs;
@@ -188,6 +200,10 @@ void DetailController::openArchivePreview(qint64 gid) {
     m_detail.gallery.pageCount = static_cast<int>(imgs.size());
     m_detail.gallery.coverUrl = imgs.first();
     m_detail.gallery.category = QStringLiteral("Archive");
+    m_torrents.clear();
+    m_archiveInfo = GalleryArchiveInfo{};
+    m_favPopup.clear();
+    m_loadingMoreThumbs = false;
     // Find archive title from model
     for (const auto& it : m_downloads->archiveModel()->items()) {
         if (it.gid == gid) { m_detail.gallery.title = it.title; break; }
@@ -197,48 +213,60 @@ void DetailController::openArchivePreview(qint64 gid) {
     m_error.clear();
     emit stateChanged();
     emit detailChanged();
+    emit flagsChanged();
+    emit extraChanged();
 }
 
 void DetailController::openLocalPreview(const QString& folderPath, const QString& title) {
     if (!m_downloads) return;
     const QStringList imgs = m_downloads->localGalleryImages(folderPath);
     if (imgs.isEmpty()) return;
+    ++m_sessionGen;
     m_isLocalArchivePreview = true;
     m_localPreviewMode = QStringLiteral("local");
     m_localPreviewFiles = imgs;
     m_detail = GalleryDetail{};
-    m_detail.gallery.gid = qHash(folderPath);
+    m_detail.gallery.gid = DownloadService::stableLocalGid(folderPath);
     m_detail.gallery.title = title;
     m_detail.gallery.pageCount = static_cast<int>(imgs.size());
     m_detail.gallery.coverUrl = imgs.first();
     m_detail.gallery.category = QStringLiteral("Local");
+    m_torrents.clear();
+    m_archiveInfo = GalleryArchiveInfo{};
+    m_favPopup.clear();
+    m_loadingMoreThumbs = false;
     m_open = true;
     m_loading = false;
     m_error.clear();
     emit stateChanged();
     emit detailChanged();
+    emit flagsChanged();
+    emit extraChanged();
 }
 
 void DetailController::closeDetail() {
     if (!m_open) return;
+    ++m_sessionGen;
     m_open = false;
     emit stateChanged();
 }
 
 void DetailController::refresh() {
     if (m_isLocalArchivePreview) return;
+    ++m_sessionGen;
     fetchCurrent(true);
 }
 
 void DetailController::fetchCurrent(bool bypassCache) {
+    const quint64 gen = m_sessionGen;
     const qint64 gid = m_detail.gallery.gid;
     const GallerySource src = m_detail.gallery.source;
     m_loading = true;
     m_error.clear();
     emit stateChanged();
 
-    auto done = [this, gid](std::optional<GalleryDetail> det, QString err) {
-        if (m_detail.gallery.gid != gid) return;
+    auto done = [this, gen, gid](std::optional<GalleryDetail> det, QString err) {
+        if (m_sessionGen != gen || m_detail.gallery.gid != gid || m_isLocalArchivePreview) return;
         m_loading = false;
         if (!err.isEmpty() || !det.has_value()) {
             m_error = err.isEmpty() ? QStringLiteral("Erro ao carregar detalhes") : err;
@@ -246,6 +274,7 @@ void DetailController::fetchCurrent(bool bypassCache) {
             return;
         }
         applyLoadedDetail(std::move(*det));
+        emit flagsChanged();
     };
 
     if (src == GallerySource::Xlecx && m_xlecx) {
@@ -309,7 +338,7 @@ void DetailController::toggleFavoriteQuick() {
     if (m_detail.gallery.source != GallerySource::EH) {
         if (m_localFavs) {
             const bool nowFav = m_localFavs->toggle(m_detail.gallery);
-            emit detailChanged();
+            emit flagsChanged();
             emit toastMessage(nowFav ? QStringLiteral("Salvo nos Favoritos Locais")
                                      : QStringLiteral("Removido dos Favoritos Locais"));
         }
@@ -326,8 +355,10 @@ void DetailController::toggleFavoriteQuick() {
 
 void DetailController::loadFavoritePopup() {
     if (!m_eh || m_detail.gallery.source != GallerySource::EH) return;
+    const quint64 gen = m_sessionGen;
     m_eh->fetchFavoritePopup(m_detail.gallery.gid, m_detail.gallery.token,
-                             [this](EHFavoritePopupInfo info, QString err) {
+                             [this, gen](EHFavoritePopupInfo info, QString err) {
+                                 if (m_sessionGen != gen) return;
                                  if (!err.isEmpty()) { emit toastMessage(err); return; }
                                  m_favPopup = {
                                      {QStringLiteral("slotNames"), info.slotNames},
@@ -340,11 +371,14 @@ void DetailController::loadFavoritePopup() {
 
 void DetailController::saveEhFavorite(int favSlot, const QString& note) {
     if (!m_eh) return;
+    const quint64 gen = m_sessionGen;
     m_eh->addFavorite(m_detail.gallery.gid, m_detail.gallery.token, favSlot, note,
-                      [this, favSlot](bool ok, QString err) {
+                      [this, gen, favSlot](bool ok, QString err) {
+                          if (m_sessionGen != gen) return;
                           if (ok) {
                               m_detail.gallery.isFavorite = true;
                               m_detail.gallery.favoriteTagIndex = favSlot;
+                              emit flagsChanged();
                               emit detailChanged();
                               emit toastMessage(QStringLiteral("Galeria favoritada no E-Hentai"));
                           } else {
@@ -355,10 +389,13 @@ void DetailController::saveEhFavorite(int favSlot, const QString& note) {
 
 void DetailController::removeEhFavorite() {
     if (!m_eh) return;
-    m_eh->removeFavorite(m_detail.gallery.gid, m_detail.gallery.token, [this](bool ok, QString err) {
+    const quint64 gen = m_sessionGen;
+    m_eh->removeFavorite(m_detail.gallery.gid, m_detail.gallery.token, [this, gen](bool ok, QString err) {
+        if (m_sessionGen != gen) return;
         if (ok) {
             m_detail.gallery.isFavorite = false;
             m_detail.gallery.favoriteTagIndex = -1;
+            emit flagsChanged();
             emit detailChanged();
             emit toastMessage(QStringLiteral("Removida dos favoritos do E-Hentai"));
         } else {
@@ -370,14 +407,16 @@ void DetailController::removeEhFavorite() {
 void DetailController::toggleAlreadyRead() {
     if (!m_alreadyRead) return;
     const bool nowRead = m_alreadyRead->toggleRead(m_detail.gallery);
-    emit detailChanged();
+    emit flagsChanged();
     emit toastMessage(nowRead ? QStringLiteral("Marcada como já lida") : QStringLiteral("Desmarcada de já lidas"));
 }
 
 void DetailController::rateGallery(int halfStars) {
     if (!m_eh || m_detail.gallery.source != GallerySource::EH) return;
+    const quint64 gen = m_sessionGen;
     m_eh->rateGallery(m_detail.gallery.gid, m_detail.gallery.token, m_detail.apiKey, halfStars,
-                      [this](bool ok, double avg, int cnt, QString err) {
+                      [this, gen](bool ok, double avg, int cnt, QString err) {
+                          if (m_sessionGen != gen) return;
                           if (ok) {
                               m_detail.gallery.rating = avg;
                               m_detail.gallery.hasRated = true;
@@ -392,7 +431,9 @@ void DetailController::rateGallery(int halfStars) {
 
 void DetailController::postComment(const QString& text) {
     if (!m_eh || text.trimmed().isEmpty()) return;
-    m_eh->postComment(m_detail.gallery.galleryUrl, text.trimmed(), [this](bool ok, QString err) {
+    const quint64 gen = m_sessionGen;
+    m_eh->postComment(m_detail.gallery.galleryUrl, text.trimmed(), [this, gen](bool ok, QString err) {
+        if (m_sessionGen != gen) return;
         if (ok) {
             emit toastMessage(QStringLiteral("Comentário publicado"));
             refresh();
@@ -404,8 +445,10 @@ void DetailController::postComment(const QString& text) {
 
 void DetailController::voteComment(qint64 commentId, int vote) {
     if (!m_eh) return;
+    const quint64 gen = m_sessionGen;
     m_eh->voteComment(m_detail.gallery.gid, m_detail.gallery.token, m_detail.apiKey, commentId, vote,
-                      [this, commentId, vote](bool ok, int newScore, QString err) {
+                      [this, gen, commentId, vote](bool ok, int newScore, QString err) {
+                          if (m_sessionGen != gen) return;
                           if (!ok) { emit toastMessage(err); return; }
                           for (auto& c : m_detail.comments) {
                               if (c.id == commentId) {
@@ -430,12 +473,13 @@ void DetailController::voteTag(const QString& rawTag, int vote) {
 void DetailController::loadMoreThumbnails() {
     if (!m_eh || m_loadingMoreThumbs || !canLoadMoreThumbs() || m_detail.gallery.source != GallerySource::EH) return;
     m_loadingMoreThumbs = true;
-    const qint64 gid = m_detail.gallery.gid;
+    const quint64 gen = m_sessionGen;
     const int page = m_nextThumbPage;
     m_eh->fetchDetail(m_detail.gallery.galleryUrl, page, false, false,
-                      [this, gid, page](std::optional<GalleryDetail> det, QString) {
+                      [this, gen, page](std::optional<GalleryDetail> det, QString) {
+                          if (m_sessionGen != gen) return;
                           m_loadingMoreThumbs = false;
-                          if (m_detail.gallery.gid != gid || !det.has_value()) return;
+                          if (!det.has_value()) return;
                           m_detail.thumbnails.append(det->thumbnails);
                           m_nextThumbPage = page + 1;
                           emit detailChanged();
@@ -444,9 +488,14 @@ void DetailController::loadMoreThumbnails() {
 
 void DetailController::loadTorrents() {
     if (!m_eh || m_detail.gallery.source != GallerySource::EH) return;
+    const quint64 gen = m_sessionGen;
+    m_loadingTorrents = true;
+    emit extraChanged();
     m_eh->fetchTorrents(m_detail.gallery.gid, m_detail.gallery.token,
-                        [this](QList<GalleryTorrent> list, QString err) {
-                            if (!err.isEmpty()) { emit toastMessage(err); return; }
+                        [this, gen](QList<GalleryTorrent> list, QString err) {
+                            if (m_sessionGen != gen) return;
+                            m_loadingTorrents = false;
+                            if (!err.isEmpty()) { emit extraChanged(); emit toastMessage(err); return; }
                             m_torrents = std::move(list);
                             emit extraChanged();
                         });
@@ -454,8 +503,13 @@ void DetailController::loadTorrents() {
 
 void DetailController::loadArchiveInfo() {
     if (!m_eh || m_detail.archiveUrl.isEmpty()) return;
-    m_eh->fetchArchiveInfo(m_detail.archiveUrl, [this](GalleryArchiveInfo info, QString err) {
-        if (!err.isEmpty()) { emit toastMessage(err); return; }
+    const quint64 gen = m_sessionGen;
+    m_loadingArchive = true;
+    emit extraChanged();
+    m_eh->fetchArchiveInfo(m_detail.archiveUrl, [this, gen](GalleryArchiveInfo info, QString err) {
+        if (m_sessionGen != gen) return;
+        m_loadingArchive = false;
+        if (!err.isEmpty()) { emit extraChanged(); emit toastMessage(err); return; }
         m_archiveInfo = std::move(info);
         emit extraChanged();
     });

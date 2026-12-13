@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPointer>
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QTcpSocket>
@@ -78,8 +79,9 @@ QByteArray GoogleSyncClient::gzipCompress(const QByteArray& raw) {
 }
 
 QByteArray GoogleSyncClient::gzipDecompress(const QByteArray& data) {
+    constexpr qint64 kMaxDecompressedBytes = 64LL * 1024 * 1024; // 64 MiB safety cap
     if (data.size() < 2 || static_cast<unsigned char>(data[0]) != 0x1f || static_cast<unsigned char>(data[1]) != 0x8b) {
-        return data; // Plain JSON fallback
+        return data.size() <= kMaxDecompressedBytes ? data : QByteArray{};
     }
     z_stream zs{};
     if (inflateInit2(&zs, 15 + 32) != Z_OK) return {};
@@ -94,7 +96,13 @@ QByteArray GoogleSyncClient::gzipDecompress(const QByteArray& data) {
         zs.avail_out = sizeof(buf);
         ret = inflate(&zs, Z_NO_FLUSH);
         const int produced = static_cast<int>(sizeof(buf) - zs.avail_out);
-        if (produced > 0) out.append(buf, produced);
+        if (produced > 0) {
+            if (out.size() + produced > kMaxDecompressedBytes) {
+                inflateEnd(&zs);
+                return {};
+            }
+            out.append(buf, produced);
+        }
     } while (ret == Z_OK);
 
     inflateEnd(&zs);
@@ -159,21 +167,46 @@ void GoogleSyncClient::startOAuthFlow(const QString& clientId, const QString& cl
 
     connect(m_loopback, &QTcpServer::newConnection, this,
             [this, clientId, clientSecret, verifier, redirectUri, state, sharedCb]() {
-                while (QTcpSocket* sock = m_loopback->nextPendingConnection()) {
+                if (!m_loopback) return;
+                while (m_loopback && m_loopback->hasPendingConnections()) {
+                    QTcpSocket* sock = m_loopback->nextPendingConnection();
+                    if (!sock) break;
+                    auto buf = std::make_shared<QByteArray>();
+                    auto handled = std::make_shared<bool>(false);
                     connect(sock, &QTcpSocket::readyRead, this,
-                            [this, sock, clientId, clientSecret, verifier, redirectUri, state, sharedCb]() {
-                                const QByteArray req = sock->readAll();
-                                const int firstLineEnd = req.indexOf("\r\n");
-                                const QString line = QString::fromLatin1(req.left(firstLineEnd));
-                                const QStringList parts = line.split(QLatin1Char(' '));
-                                QString code, gotState, err;
-                                if (parts.size() >= 2) {
-                                    const QUrl u(QStringLiteral("http://127.0.0.1") + parts.at(1));
-                                    const QUrlQuery q(u);
-                                    code = q.queryItemValue(QStringLiteral("code"));
-                                    gotState = q.queryItemValue(QStringLiteral("state"));
-                                    err = q.queryItemValue(QStringLiteral("error"));
+                            [this, sock, buf, handled, clientId, clientSecret, verifier, redirectUri, state, sharedCb]() {
+                                if (*handled) return;
+                                buf->append(sock->readAll());
+                                if (buf->size() > 16384) {
+                                    *handled = true;
+                                    sock->disconnectFromHost();
+                                    return;
                                 }
+                                const int headerEnd = buf->indexOf("\r\n\r\n");
+                                const int firstLineEnd = buf->indexOf("\r\n");
+                                if (headerEnd < 0 && firstLineEnd < 0) return;
+
+                                *handled = true;
+                                const QString line = QString::fromLatin1(buf->left(firstLineEnd));
+                                const QStringList parts = line.split(QLatin1Char(' '));
+                                const QString method = parts.value(0);
+                                const QString target = parts.value(1);
+                                const QUrl u(QStringLiteral("http://127.0.0.1") + target);
+
+                                // Ignore browser /favicon.ico or unrelated requests without killing the OAuth listener
+                                if (method != QLatin1String("GET") || u.path() != QLatin1String("/oauth2callback")) {
+                                    const QByteArray notFound =
+                                        "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                                    sock->write(notFound);
+                                    sock->flush();
+                                    sock->disconnectFromHost();
+                                    return;
+                                }
+
+                                const QUrlQuery q(u);
+                                const QString code = q.queryItemValue(QStringLiteral("code"), QUrl::FullyDecoded);
+                                const QString gotState = q.queryItemValue(QStringLiteral("state"), QUrl::FullyDecoded);
+                                const QString err = q.queryItemValue(QStringLiteral("error"), QUrl::FullyDecoded);
 
                                 const bool okReq = err.isEmpty() && !code.isEmpty() && gotState == state;
                                 const QByteArray html =
@@ -186,6 +219,9 @@ void GoogleSyncClient::startOAuthFlow(const QString& clientId, const QString& cl
                                 const QByteArray httpResp =
                                     "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\nContent-Length: " +
                                     QByteArray::number(html.size()) + "\r\n\r\n" + html;
+
+                                // Detach socket from m_loopback so cancelOAuthFlow() won't abort flushing the response
+                                sock->setParent(nullptr);
                                 sock->write(httpResp);
                                 sock->flush();
                                 sock->disconnectFromHost();
@@ -216,7 +252,13 @@ void GoogleSyncClient::startOAuthFlow(const QString& clientId, const QString& cl
     q.addQueryItem(QStringLiteral("prompt"), QStringLiteral("consent"));
     authUrl.setQuery(q);
 
-    QDesktopServices::openUrl(authUrl);
+    if (!QDesktopServices::openUrl(authUrl)) {
+        cancelOAuthFlow();
+        if (*sharedCb) {
+            auto fn = std::move(*sharedCb);
+            fn(false, {}, QStringLiteral("Não foi possível abrir o navegador para autorização OAuth"));
+        }
+    }
 }
 
 void GoogleSyncClient::exchangeCode(const QString& clientId, const QString& clientSecret, const QString& code,
@@ -230,19 +272,21 @@ void GoogleSyncClient::exchangeCode(const QString& clientId, const QString& clie
     form.addQueryItem(QStringLiteral("redirect_uri"), redirectUri);
     form.addQueryItem(QStringLiteral("grant_type"), QStringLiteral("authorization_code"));
 
+    QPointer<GoogleSyncClient> self(this);
     m_net->postForm(QUrl(QStringLiteral("https://oauth2.googleapis.com/token")),
                     form.toString(QUrl::FullyEncoded).toUtf8(), {},
-                    [this, cb = std::move(cb)](HttpResponse resp) mutable {
+                    [self, cb = std::move(cb)](HttpResponse resp) mutable {
+                        if (!self) return;
                         const auto o = QJsonDocument::fromJson(resp.body).object();
                         if (!resp.ok() || !o.contains(QStringLiteral("access_token"))) {
-                            cb(false, {}, o.value(QStringLiteral("error_description")).toString(resp.errorString));
+                            cb(false, {}, o.value(QStringLiteral("error_description")).toString(resp.errorMessage()));
                             return;
                         }
                         GoogleTokenBundle b;
                         b.accessToken = o.value(QStringLiteral("access_token")).toString();
                         b.refreshToken = o.value(QStringLiteral("refresh_token")).toString();
                         b.expiresAtMs = QDateTime::currentMSecsSinceEpoch() + o.value(QStringLiteral("expires_in")).toInt(3600) * 1000LL;
-                        fetchUserInfo(std::move(b), std::move(cb));
+                        self->fetchUserInfo(std::move(b), std::move(cb));
                     });
 }
 

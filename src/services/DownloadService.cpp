@@ -10,6 +10,7 @@
 #include "ReadProgressService.h"
 
 #include <QCollator>
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
@@ -68,10 +69,24 @@ DownloadService::DownloadService(DatabaseManager* db, SettingsManager* settings,
       m_eh(eh), m_xlecx(xlecx), m_nh(nh), m_bot(bot), m_readProgress(readProgress) {}
 
 bool DownloadService::naturalLess(const QString& a, const QString& b) {
-    QCollator coll;
-    coll.setNumericMode(true);
-    coll.setCaseSensitivity(Qt::CaseInsensitive);
+    thread_local QCollator coll = []() {
+        QCollator c;
+        c.setNumericMode(true);
+        c.setCaseSensitivity(Qt::CaseInsensitive);
+        return c;
+    }();
     return coll.compare(a, b) < 0;
+}
+
+qint64 DownloadService::stableLocalGid(const QString& path) {
+    const QString canon = QFileInfo(path).canonicalFilePath();
+    const QByteArray digest = QCryptographicHash::hash((canon.isEmpty() ? path : canon).toUtf8(), QCryptographicHash::Sha256);
+    quint32 h = 0;
+    for (int i = 0; i < 4 && i < digest.size(); ++i) {
+        h = (h << 8) | static_cast<unsigned char>(digest.at(i));
+    }
+    // 1.0e9..1.9e9: guaranteed positive, stable across restarts, well above EH GIDs (~4M) and below kNHentaiGidOffset (2.0e9)
+    return 1000000000LL + static_cast<qint64>(h % 900000000u);
 }
 
 void DownloadService::load() {
@@ -82,13 +97,14 @@ void DownloadService::load() {
     if (m_db) {
         m_galleryGroups = m_db->getGalleryGroups();
         m_archiveGroups = m_db->getArchiveGroups();
+        const auto allDoneCounts = m_db->countAllDownloadedImages();
         for (auto r : m_db->getAllDownloadedGalleries()) {
             if (r.downloadStatusIndex == 1) {
                 r.downloadStatusIndex = 0; // Paused on cold start until user resumes
                 m_db->updateDownloadedGalleryStatus(r.gid, 0);
             }
             m_galleries.insert(r.gid, r);
-            m_galleryDoneCounts.insert(r.gid, m_db->countDownloadedImages(r.gid));
+            m_galleryDoneCounts.insert(r.gid, allDoneCounts.value(r.gid, 0));
         }
         for (auto a : m_db->getAllDownloadedArchives()) {
             if (a.archiveStatusIndex > 20 && a.archiveStatusIndex < 90) {
@@ -181,7 +197,10 @@ void DownloadService::rebuildModels() {
         gItems.append(std::move(it));
     }
     std::sort(gItems.begin(), gItems.end(), [](const auto& a, const auto& b) {
-        if (a.statusCode != b.statusCode) return a.statusCode == 1;
+        auto rank = [](int s) { return s == 1 ? 0 : (s == 0 ? 1 : 2); };
+        const int ra = rank(a.statusCode);
+        const int rb = rank(b.statusCode);
+        if (ra != rb) return ra < rb;
         return a.gid > b.gid;
     });
     m_galleryModel.setItems(gItems);
@@ -370,6 +389,7 @@ void DownloadService::pumpQueue() {
         PendingImageTask task = m_imageQueue.takeFirst();
         if (m_pausedGids.contains(task.gid) || !m_galleries.contains(task.gid)) continue;
         ++m_activeImageDownloads;
+        ++m_activeImagesPerGid[task.gid];
         emit statsChanged();
         executeImageTask(task);
     }
@@ -437,28 +457,63 @@ void DownloadService::executeImageTask(const PendingImageTask& task) {
 void DownloadService::finishImageTask(qint64 gid, int serialNo, const QString& relPath,
                                       const QString& url, const QString& hash, bool ok) {
     m_activeImageDownloads = qMax(0, m_activeImageDownloads - 1);
-    if (ok && m_db && m_galleries.contains(gid)) {
-        DownloadedImageRow img;
-        img.gid = gid;
-        img.serialNo = serialNo;
-        img.url = url;
-        img.path = relPath;
-        img.imageHash = hash;
-        img.downloadStatusIndex = 2;
-        m_db->upsertDownloadedImage(img);
+    const int remActive = qMax(0, m_activeImagesPerGid.value(gid, 1) - 1);
+    if (remActive == 0) m_activeImagesPerGid.remove(gid);
+    else m_activeImagesPerGid.insert(gid, remActive);
 
-        const int done = m_db->countDownloadedImages(gid);
-        m_galleryDoneCounts.insert(gid, done);
-
+    if (m_db && m_galleries.contains(gid)) {
         auto& row = m_galleries[gid];
-        if (row.pageCount > 0 && done >= row.pageCount) {
-            row.downloadStatusIndex = 2;
-            m_db->updateDownloadedGalleryStatus(gid, 2);
-            writeGalleryMetadata(row);
-            emit galleryDownloadStateChanged(gid, true);
-            emit toastMessage(QStringLiteral("Download concluído: %1").arg(row.title.left(44)));
+        if (ok) {
+            DownloadedImageRow img;
+            img.gid = gid;
+            img.serialNo = serialNo;
+            img.url = url;
+            img.path = relPath;
+            img.imageHash = hash;
+            img.downloadStatusIndex = 2;
+            m_db->upsertDownloadedImage(img);
+
+            const int done = m_db->countDownloadedImages(gid);
+            m_galleryDoneCounts.insert(gid, done);
+
+            if (row.pageCount > 0 && done >= row.pageCount) {
+                row.downloadStatusIndex = 2;
+                m_db->updateDownloadedGalleryStatus(gid, 2);
+                writeGalleryMetadata(row);
+                emit galleryDownloadStateChanged(gid, true);
+                emit toastMessage(QStringLiteral("Download concluído: %1").arg(row.title.left(44)));
+                rebuildModels();
+            } else {
+                // Incremental update on existing model item (avoids scanning every gallery & resetting selection/scroll)
+                bool found = false;
+                for (const auto& existing : m_galleryModel.items()) {
+                    if (existing.gid == gid) {
+                        DownloadDisplayItem updated = existing;
+                        updated.downloadedCount = done;
+                        updated.pageCount = row.pageCount;
+                        if (updated.coverPath.isEmpty()) {
+                            const QString abs = QDir(AppPaths::instance().dataDir()).filePath(relPath);
+                            if (QFile::exists(abs)) updated.coverPath = abs;
+                        }
+                        m_galleryModel.updateItem(updated);
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) rebuildModels();
+            }
+        } else {
+            // If all queued + active tasks for this gallery drained with errors, transition to paused instead of hanging forever
+            bool anyQueued = false;
+            for (const auto& q : m_imageQueue) {
+                if (q.gid == gid) { anyQueued = true; break; }
+            }
+            if (!anyQueued && remActive == 0 && !m_resolvingGalleries.contains(gid) && row.downloadStatusIndex == 1) {
+                row.downloadStatusIndex = 0;
+                m_db->updateDownloadedGalleryStatus(gid, 0);
+                rebuildModels();
+            }
         }
-        rebuildModels();
     }
     emit statsChanged();
     pumpQueue();
@@ -695,8 +750,13 @@ void DownloadService::startArchivePipeline(const DownloadedArchiveRow& row) {
 
 void DownloadService::downloadArchiveZip(const DownloadedArchiveRow& row, const QString& zipUrl) {
     const qint64 gid = row.gid;
+    if (m_pausedArchiveGids.contains(gid) || !m_archives.contains(gid)) return;
+    if (auto prev = m_activeArchiveReplies.take(gid); prev) {
+        prev->abort();
+    }
     const QString root = m_settings ? m_settings->downloadPath() : AppPaths::instance().defaultDownloadDir();
-    const QString zipPath = QDir(root).filePath(QStringLiteral("ArchiveV2 - %1 - %2.zip").arg(gid).arg(row.sanitizedTitle));
+    const QString safe = AppPaths::sanitizeFileName(row.sanitizedTitle.isEmpty() ? row.title : row.sanitizedTitle, 180);
+    const QString zipPath = QDir(root).filePath(QStringLiteral("ArchiveV2 - %1 - %2.zip").arg(gid).arg(safe));
     const QString unpackDir = archiveUnpackedDir(row);
 
     m_archives[gid].archiveStatusIndex = 60;
@@ -707,51 +767,62 @@ void DownloadService::downloadArchiveZip(const DownloadedArchiveRow& row, const 
 
     RequestOptions opts;
     opts.timeoutMs = 300000;
-    m_net->downloadToFile(QUrl(zipUrl), zipPath, opts, nullptr,
-                          [this, gid, zipPath, unpackDir](bool ok, int, const QString& err) {
-                              m_activeArchiveDownloads = qMax(0, m_activeArchiveDownloads - 1);
-                              emit statsChanged();
-                              if (!ok || !m_archives.contains(gid)) {
-                                  if (m_archives.contains(gid)) {
-                                      m_archives[gid].archiveStatusIndex = 20;
-                                      if (m_db) m_db->updateDownloadedArchiveStatus(gid, 20);
-                                      rebuildModels();
-                                  }
-                                  emit toastMessage(QStringLiteral("Download do arquivo falhou: %1").arg(err));
-                                  return;
-                              }
-                              m_archives[gid].archiveStatusIndex = 80;
-                              if (m_db) m_db->updateDownloadedArchiveStatus(gid, 80);
-                              rebuildModels();
+    QPointer<DownloadService> self(this);
+    QNetworkReply* reply = m_net->downloadToFile(
+        QUrl(zipUrl), zipPath, opts, nullptr,
+        [self, gid, zipPath, unpackDir](bool ok, int, const QString& err) {
+            if (!self) return;
+            self->m_activeArchiveReplies.remove(gid);
+            self->m_activeArchiveDownloads = qMax(0, self->m_activeArchiveDownloads - 1);
+            emit self->statsChanged();
+            if (self->m_pausedArchiveGids.contains(gid) || !self->m_archives.contains(gid)) {
+                return;
+            }
+            if (!ok) {
+                self->m_archives[gid].archiveStatusIndex = 20;
+                if (self->m_db) self->m_db->updateDownloadedArchiveStatus(gid, 20);
+                self->rebuildModels();
+                emit self->toastMessage(QStringLiteral("Download do arquivo falhou: %1").arg(err));
+                return;
+            }
+            self->m_archives[gid].archiveStatusIndex = 80;
+            if (self->m_db) self->m_db->updateDownloadedArchiveStatus(gid, 80);
+            self->rebuildModels();
 
-                              const bool delZip = !m_settings || m_settings->deleteArchiveAfterDownload();
-                              (void)QtConcurrent::run([this, gid, zipPath, unpackDir, delZip]() {
-                                  QString exErr;
-                                  const bool exOk = extractArchiveWithLibarchive(zipPath, unpackDir, &exErr);
-                                  if (exOk && delZip) QFile::remove(zipPath);
-                                  QMetaObject::invokeMethod(this, [this, gid, exOk, exErr, unpackDir]() {
-                                      if (!m_archives.contains(gid)) return;
-                                      if (exOk) {
-                                          m_archives[gid].archiveStatusIndex = 90;
-                                          if (m_db) m_db->updateDownloadedArchiveStatus(gid, 90);
-                                          QFile f(QDir(unpackDir).filePath(QStringLiteral("ametadata")));
-                                          if (f.open(QIODevice::WriteOnly)) {
-                                              f.write(QJsonDocument(QJsonObject{{QStringLiteral("gid"), gid}}).toJson());
-                                          }
-                                          emit toastMessage(QStringLiteral("Arquivo extraído: %1").arg(m_archives[gid].title.left(44)));
-                                      } else {
-                                          m_archives[gid].archiveStatusIndex = 20;
-                                          if (m_db) m_db->updateDownloadedArchiveStatus(gid, 20);
-                                          emit toastMessage(QStringLiteral("Erro ao extrair arquivo: %1").arg(exErr));
-                                      }
-                                      rebuildModels();
-                                  }, Qt::QueuedConnection);
-                              });
-                          });
+            const bool delZip = !self->m_settings || self->m_settings->deleteArchiveAfterDownload();
+            (void)QtConcurrent::run([self, gid, zipPath, unpackDir, delZip]() {
+                QString exErr;
+                const bool exOk = extractArchiveWithLibarchive(zipPath, unpackDir, &exErr);
+                if (exOk && delZip) QFile::remove(zipPath);
+                if (!self) return;
+                QMetaObject::invokeMethod(self, [self, gid, exOk, exErr, unpackDir]() {
+                    if (!self || !self->m_archives.contains(gid)) return;
+                    if (exOk) {
+                        self->m_archives[gid].archiveStatusIndex = 90;
+                        if (self->m_db) self->m_db->updateDownloadedArchiveStatus(gid, 90);
+                        QFile f(QDir(unpackDir).filePath(QStringLiteral("ametadata")));
+                        if (f.open(QIODevice::WriteOnly)) {
+                            f.write(QJsonDocument(QJsonObject{{QStringLiteral("gid"), gid}}).toJson());
+                        }
+                        emit self->toastMessage(QStringLiteral("Arquivo extraído: %1").arg(self->m_archives[gid].title.left(44)));
+                    } else {
+                        self->m_archives[gid].archiveStatusIndex = 20;
+                        if (self->m_db) self->m_db->updateDownloadedArchiveStatus(gid, 20);
+                        emit self->toastMessage(QStringLiteral("Erro ao extrair arquivo: %1").arg(exErr));
+                    }
+                    self->rebuildModels();
+                }, Qt::QueuedConnection);
+            });
+        });
+    if (reply) m_activeArchiveReplies.insert(gid, reply);
 }
 
 void DownloadService::pauseArchive(qint64 gid) {
     if (!m_archives.contains(gid)) return;
+    m_pausedArchiveGids.insert(gid);
+    if (auto reply = m_activeArchiveReplies.take(gid); reply) {
+        reply->abort();
+    }
     m_archives[gid].archiveStatusIndex = 20;
     if (m_db) m_db->updateDownloadedArchiveStatus(gid, 20);
     rebuildModels();
@@ -759,13 +830,23 @@ void DownloadService::pauseArchive(qint64 gid) {
 
 void DownloadService::resumeArchive(qint64 gid) {
     if (!m_archives.contains(gid)) return;
+    if (m_activeArchiveReplies.contains(gid)) return;
+    m_pausedArchiveGids.remove(gid);
     startArchivePipeline(m_archives.value(gid));
 }
 
 void DownloadService::deleteArchive(qint64 gid, bool deleteFiles) {
+    pauseArchive(gid);
     if (m_archives.contains(gid)) {
-        const QString dir = archiveUnpackedDir(m_archives.value(gid));
-        if (deleteFiles && QDir(dir).exists()) QDir(dir).removeRecursively();
+        const auto row = m_archives.value(gid);
+        const QString dir = archiveUnpackedDir(row);
+        if (deleteFiles) {
+            if (QDir(dir).exists()) QDir(dir).removeRecursively();
+            const QString root = m_settings ? m_settings->downloadPath() : AppPaths::instance().defaultDownloadDir();
+            const QString safe = AppPaths::sanitizeFileName(row.sanitizedTitle.isEmpty() ? row.title : row.sanitizedTitle, 180);
+            const QString zipPath = QDir(root).filePath(QStringLiteral("ArchiveV2 - %1 - %2.zip").arg(gid).arg(safe));
+            QFile::remove(zipPath);
+        }
         m_archives.remove(gid);
     }
     if (m_db) m_db->deleteDownloadedArchive(gid);
@@ -773,7 +854,19 @@ void DownloadService::deleteArchive(qint64 gid, bool deleteFiles) {
 }
 
 bool DownloadService::extractArchiveWithLibarchive(const QString& archivePath, const QString& destDir, QString* errorOut) {
-    QDir().mkpath(destDir);
+    constexpr int kMaxEntries = 20000;
+    constexpr qint64 kMaxTotalBytes = 8LL * 1024 * 1024 * 1024; // 8 GiB zip-bomb safety cap
+
+    if (!QDir().mkpath(destDir)) {
+        if (errorOut) *errorOut = QStringLiteral("Falha ao criar diretório de destino");
+        return false;
+    }
+    const QString cleanBase = QFileInfo(destDir).canonicalFilePath();
+    if (cleanBase.isEmpty()) {
+        if (errorOut) *errorOut = QStringLiteral("Diretório de destino inválido");
+        return false;
+    }
+
     struct archive* a = archive_read_new();
     archive_read_support_filter_all(a);
     archive_read_support_format_all(a);
@@ -786,17 +879,41 @@ bool DownloadService::extractArchiveWithLibarchive(const QString& archivePath, c
     }
 
     struct archive_entry* entry = nullptr;
-    const QDir baseDir(destDir);
+    const QDir baseDir(cleanBase);
     bool ok = true;
+    int entryCount = 0;
+    qint64 totalWritten = 0;
 
-    while (archive_read_next_header(a, &entry) == ARCHIVE_OK) {
-        const QString entryPath = QDir::cleanPath(QString::fromUtf8(archive_entry_pathname(entry)));
-        if (entryPath.isEmpty() || entryPath.startsWith(QStringLiteral("..")) || QDir::isAbsolutePath(entryPath)) {
+    int hdrStatus = ARCHIVE_OK;
+    while ((hdrStatus = archive_read_next_header(a, &entry)) == ARCHIVE_OK) {
+        if (++entryCount > kMaxEntries) {
+            ok = false;
+            if (errorOut) *errorOut = QStringLiteral("Arquivo excede o limite máximo de entradas");
+            break;
+        }
+        const mode_t ftype = archive_entry_filetype(entry);
+        if (ftype != AE_IFREG && ftype != AE_IFDIR) {
             archive_read_data_skip(a);
             continue;
         }
-        const QString fullPath = baseDir.filePath(entryPath);
-        if (archive_entry_filetype(entry) == AE_IFDIR) {
+
+        QString rawPath = QString::fromUtf8(archive_entry_pathname(entry));
+        rawPath.replace(QLatin1Char('\\'), QLatin1Char('/'));
+        const QString entryPath = QDir::cleanPath(rawPath);
+        if (entryPath.isEmpty() || entryPath == QLatin1String(".") ||
+            entryPath == QLatin1String("..") || entryPath.startsWith(QStringLiteral("../")) ||
+            QDir::isAbsolutePath(entryPath)) {
+            archive_read_data_skip(a);
+            continue;
+        }
+
+        const QString fullPath = QDir::cleanPath(baseDir.filePath(entryPath));
+        if (!fullPath.startsWith(cleanBase + QLatin1Char('/'))) {
+            archive_read_data_skip(a);
+            continue;
+        }
+
+        if (ftype == AE_IFDIR) {
             QDir().mkpath(fullPath);
             continue;
         }
@@ -810,10 +927,39 @@ bool DownloadService::extractArchiveWithLibarchive(const QString& archivePath, c
         const void* buff = nullptr;
         size_t size = 0;
         la_int64_t offset = 0;
-        while (archive_read_data_block(a, &buff, &size, &offset) == ARCHIVE_OK) {
-            out.write(static_cast<const char*>(buff), static_cast<qint64>(size));
+        int dataStatus = ARCHIVE_OK;
+        while ((dataStatus = archive_read_data_block(a, &buff, &size, &offset)) == ARCHIVE_OK) {
+            if (size == 0) continue;
+            totalWritten += static_cast<qint64>(size);
+            if (totalWritten > kMaxTotalBytes) {
+                ok = false;
+                if (errorOut) *errorOut = QStringLiteral("Arquivo excede o limite seguro de extração");
+                break;
+            }
+            if (out.write(static_cast<const char*>(buff), static_cast<qint64>(size)) != static_cast<qint64>(size)) {
+                ok = false;
+                if (errorOut) *errorOut = out.errorString();
+                break;
+            }
+        }
+        if (ok && dataStatus != ARCHIVE_EOF) {
+            ok = false;
+            if (errorOut) *errorOut = QString::fromUtf8(archive_error_string(a));
+        }
+        if (ok && !out.flush()) {
+            ok = false;
+            if (errorOut) *errorOut = out.errorString();
         }
         out.close();
+        if (!ok) {
+            QFile::remove(fullPath);
+            break;
+        }
+    }
+
+    if (ok && hdrStatus != ARCHIVE_EOF) {
+        ok = false;
+        if (errorOut) *errorOut = QString::fromUtf8(archive_error_string(a));
     }
 
     archive_read_close(a);
@@ -839,7 +985,6 @@ void DownloadService::scanLocalGalleries() {
     const QStringList roots = m_settings ? m_settings->extraGalleryScanPaths()
                                          : QStringList{AppPaths::instance().defaultLocalGalleryDir()};
     QSet<QString> visited;
-    qint64 fakeGid = 9000000000LL;
 
     for (const QString& root : roots) {
         if (!QDir(root).exists()) continue;
@@ -861,7 +1006,7 @@ void DownloadService::scanLocalGalleries() {
             if (imgs.isEmpty()) continue;
 
             DownloadDisplayItem item;
-            item.gid = ++fakeGid;
+            item.gid = stableLocalGid(canon);
             item.kind = QStringLiteral("local");
             item.title = QFileInfo(canon).fileName();
             item.category = QStringLiteral("Local");
@@ -880,7 +1025,26 @@ void DownloadService::scanLocalGalleries() {
 }
 
 void DownloadService::deleteLocalGallery(const QString& folderPath) {
-    QDir dir(folderPath);
+    const QString canonTarget = QFileInfo(folderPath).canonicalFilePath();
+    if (canonTarget.isEmpty()) return;
+
+    // Only allow deleting folders inside configured local scan roots
+    const QStringList roots = m_settings ? m_settings->extraGalleryScanPaths()
+                                         : QStringList{AppPaths::instance().defaultLocalGalleryDir()};
+    bool insideRoot = false;
+    for (const QString& r : roots) {
+        const QString canonRoot = QFileInfo(r).canonicalFilePath();
+        if (!canonRoot.isEmpty() && (canonTarget == canonRoot || canonTarget.startsWith(canonRoot + QLatin1Char('/')))) {
+            insideRoot = true;
+            break;
+        }
+    }
+    if (!insideRoot) {
+        ACERVO_LOG_WARN("download", QStringLiteral("Blocked deleteLocalGallery outside configured roots: %1").arg(folderPath));
+        return;
+    }
+
+    QDir dir(canonTarget);
     if (!dir.exists()) return;
     const QStringList allFiles = dir.entryList(QDir::Files);
     bool onlyImages = true;

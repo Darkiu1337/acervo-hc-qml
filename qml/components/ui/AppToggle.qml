@@ -7,6 +7,7 @@ Item {
     property string text: ""
     property string description: ""
     property bool checked: false
+    property bool controlled: true
     signal toggled(bool checked)
 
     implicitWidth: row.implicitWidth
@@ -70,8 +71,9 @@ Item {
         anchors.fill: parent
         cursorShape: Qt.PointingHandCursor
         onClicked: {
-            root.checked = !root.checked
-            root.toggled(root.checked)
+            var next = !root.checked
+            if (!root.controlled) root.checked = next
+            root.toggled(next)
         }
     }
 }

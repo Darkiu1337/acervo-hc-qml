@@ -43,6 +43,9 @@ AppController::AppController(SettingsManager* settings, OmarchyTheme* theme, I18
             m_i18n->setLocale(m_settings->locale());
         });
     }
+    if (m_imageCache) {
+        connect(m_imageCache, &ImageCacheManager::diskCacheChanged, this, &AppController::imageCacheChanged);
+    }
 }
 
 void AppController::setCurrentTab(const QString& tab) {

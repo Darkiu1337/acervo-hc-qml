@@ -35,7 +35,7 @@ public:
     QString ehAvatarUrl() const { return m_ehAvatarUrl; }
     void setEhProfile(const QString& userName, const QString& avatarUrl);
 
-    QString ehCookieHeader() const;
+    QString ehCookieHeader(bool includeIgneous = true) const;
     QString exportEhCookieString() const;
     Q_INVOKABLE bool importEhCookieString(const QString& raw);
     void storeEhCookies(const QList<QNetworkCookie>& cookies);

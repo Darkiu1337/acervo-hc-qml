@@ -12,10 +12,13 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImageReader>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QSet>
+#include <QUuid>
 #include <QtConcurrent>
 #include <algorithm>
+#include <memory>
 
 namespace acervo {
 
@@ -48,7 +51,7 @@ void makeExecutableRecursive(const QString& dirPath) {
         const QString name = QFileInfo(p).fileName();
         if (name == QLatin1String("realcugan-ncnn-vulkan") || name == QLatin1String("upscayl-bin")) {
             QFile f(p);
-            f.setPermissions(f.permissions() | QFileDevice::ExeOwner | QFileDevice::ExeGroup | QFileDevice::ExeOther);
+            f.setPermissions(f.permissions() | QFileDevice::ExeOwner);
         }
     }
 }
@@ -111,6 +114,13 @@ NeuralUpscaleService::NeuralUpscaleService(SettingsManager* settings, NetworkCli
 }
 
 NeuralUpscaleService::~NeuralUpscaleService() {
+    if (m_runningProcess) {
+        QProcess* proc = m_runningProcess;
+        m_runningProcess = nullptr;
+        proc->disconnect(this);
+        proc->kill();
+        proc->waitForFinished(2000);
+    }
     cancelAllJobs();
     clearDiskCache();
 }
@@ -376,10 +386,12 @@ void NeuralUpscaleService::refreshGpus() {
     if (exe.isEmpty()) exe = findEngineExecutable(QStringLiteral("upscayl"));
     if (exe.isEmpty()) return;
 
-    (void)QtConcurrent::run([this, exe]() {
-        // Generate a tiny 32x32 PNG to probe Vulkan GPU listing via -v
-        const QString probeIn = QDir(AppPaths::instance().neuralUpscaleCacheDir()).filePath(QStringLiteral("probe_in.png"));
-        const QString probeOut = QDir(AppPaths::instance().neuralUpscaleCacheDir()).filePath(QStringLiteral("probe_out.png"));
+    QPointer<NeuralUpscaleService> self(this);
+    (void)QtConcurrent::run([self, exe]() {
+        // Generate a unique tiny 32x32 PNG to probe Vulkan GPU listing via -v
+        const QString uid = QUuid::createUuid().toString(QUuid::Id128).left(10);
+        const QString probeIn = QDir(AppPaths::instance().neuralUpscaleCacheDir()).filePath(QStringLiteral("probe_in_%1.png").arg(uid));
+        const QString probeOut = QDir(AppPaths::instance().neuralUpscaleCacheDir()).filePath(QStringLiteral("probe_out_%1.png").arg(uid));
         QImage tiny(32, 32, QImage::Format_RGB32);
         tiny.fill(Qt::black);
         tiny.save(probeIn, "PNG");
@@ -408,10 +420,11 @@ void NeuralUpscaleService::refreshGpus() {
         }
         found.append(QVariantMap{{QStringLiteral("id"), -1}, {QStringLiteral("name"), QStringLiteral("CPU (fallback)")}});
 
-        if (found.size() > 1) {
-            QMetaObject::invokeMethod(this, [this, found]() {
-                m_gpus = found;
-                emit stateChanged();
+        if (found.size() > 1 && self) {
+            QMetaObject::invokeMethod(self, [self, found]() {
+                if (!self) return;
+                self->m_gpus = found;
+                emit self->stateChanged();
             }, Qt::QueuedConnection);
         }
     });
@@ -522,17 +535,14 @@ void NeuralUpscaleService::enqueuePage(int generation, int pageIndex, const QStr
 }
 
 void NeuralUpscaleService::pumpJobs() {
-    if (m_runningProcess || m_queue.isEmpty()) return;
+    while (!m_runningProcess && !m_queue.isEmpty()) {
+        std::stable_sort(m_queue.begin(), m_queue.end(), [this](const Job& a, const Job& b) {
+            return jobScore(a.pageIndex) < jobScore(b.pageIndex);
+        });
 
-    std::stable_sort(m_queue.begin(), m_queue.end(), [this](const Job& a, const Job& b) {
-        return jobScore(a.pageIndex) < jobScore(b.pageIndex);
-    });
-
-    while (!m_queue.isEmpty()) {
         Job job = m_queue.takeFirst();
         if (job.generation != m_generation) continue;
         startJob(job);
-        return;
     }
 }
 
@@ -556,7 +566,6 @@ void NeuralUpscaleService::startJob(const Job& job) {
     const QString outPath = QDir(AppPaths::instance().neuralUpscaleCacheDir()).filePath(key + QStringLiteral(".png"));
     if (QFile::exists(outPath)) {
         if (job.onReady) job.onReady(outPath);
-        pumpJobs();
         return;
     }
 
@@ -591,7 +600,7 @@ void NeuralUpscaleService::startJob(const Job& job) {
                 tempInput = QDir(AppPaths::instance().neuralUpscaleCacheDir())
                                 .filePath(QStringLiteral("in_%1.png").arg(key));
                 if (decoded.isNull() || !decoded.save(tempInput, "PNG")) {
-                    pumpJobs();
+                    QFile::remove(tempInput);
                     return;
                 }
                 inputFile = tempInput;
@@ -600,7 +609,7 @@ void NeuralUpscaleService::startJob(const Job& job) {
     } else {
         tempInput = QDir(AppPaths::instance().neuralUpscaleCacheDir()).filePath(QStringLiteral("in_%1.png").arg(key));
         if (!job.fallbackImage.save(tempInput, "PNG")) {
-            pumpJobs();
+            QFile::remove(tempInput);
             return;
         }
         inputFile = tempInput;
@@ -646,36 +655,55 @@ void NeuralUpscaleService::startJob(const Job& job) {
     connect(killTimer, &QTimer::timeout, proc, &QProcess::kill);
     killTimer->start();
 
+    auto finalized = std::make_shared<bool>(false);
+    auto finishJob = [this, proc, job, tmpOut, outPath, tempInput, finalized](bool ok) {
+        if (*finalized) return;
+        *finalized = true;
+        if (!tempInput.isEmpty()) QFile::remove(tempInput);
+        if (ok && QFile::exists(tmpOut)) {
+            QFile::remove(outPath);
+            QFile::rename(tmpOut, outPath);
+            if (++m_diskWritesSincePrune >= 8) {
+                m_diskWritesSincePrune = 0;
+                pruneDiskCache();
+            }
+            if (job.generation == m_generation && job.onReady) {
+                job.onReady(outPath);
+            }
+        } else {
+            QFile::remove(tmpOut);
+        }
+
+        if (m_runningProcess == proc) {
+            m_runningProcess = nullptr;
+            m_runningPageIndex = -1;
+        }
+        proc->deleteLater();
+        emit stateChanged();
+
+        if (!m_queue.isEmpty()) {
+            bool hasFocusWaiting = false;
+            for (const auto& qj : m_queue) {
+                if (qj.pageIndex == m_focusPage) {
+                    hasFocusWaiting = true;
+                    break;
+                }
+            }
+            if (hasFocusWaiting) pumpJobs();
+            else m_breatherTimer.start();
+        }
+    };
+
+    connect(proc, &QProcess::errorOccurred, this, [finishJob, exe](QProcess::ProcessError err) {
+        if (err == QProcess::FailedToStart) {
+            ACERVO_LOG_WARN("upscale", QStringLiteral("Failed to start upscale executable: %1").arg(exe));
+            finishJob(false);
+        }
+    });
+
     connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
-            [this, proc, job, tmpOut, outPath, tempInput](int exitCode, QProcess::ExitStatus exitStatus) {
-                if (!tempInput.isEmpty()) QFile::remove(tempInput);
-                const bool ok = (exitStatus == QProcess::NormalExit && exitCode == 0 && QFile::exists(tmpOut));
-                if (ok) {
-                    QFile::remove(outPath);
-                    QFile::rename(tmpOut, outPath);
-                    if (++m_diskWritesSincePrune >= 8) {
-                        m_diskWritesSincePrune = 0;
-                        pruneDiskCache();
-                    }
-                    if (job.generation == m_generation && job.onReady) {
-                        job.onReady(outPath);
-                    }
-                } else {
-                    QFile::remove(tmpOut);
-                }
-
-                if (m_runningProcess == proc) {
-                    m_runningProcess = nullptr;
-                    m_runningPageIndex = -1;
-                }
-                proc->deleteLater();
-                emit stateChanged();
-
-                if (!m_queue.isEmpty()) {
-                    const bool nextIsFocus = (m_queue.first().pageIndex == m_focusPage);
-                    if (nextIsFocus) pumpJobs();
-                    else m_breatherTimer.start();
-                }
+            [finishJob](int exitCode, QProcess::ExitStatus exitStatus) {
+                finishJob(exitStatus == QProcess::NormalExit && exitCode == 0);
             });
 
     proc->start(exe, args);

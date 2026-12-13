@@ -49,7 +49,10 @@ bool isPlausibleCreator(const QString& raw) {
         QStringLiteral("english"), QStringLiteral("chinese"), QStringLiteral("japanese"), QStringLiteral("korean"),
         QStringLiteral("spanish"), QStringLiteral("portuguese"), QStringLiteral("russian"), QStringLiteral("french"),
         QStringLiteral("digital"), QStringLiteral("uncensored"), QStringLiteral("decensored"), QStringLiteral("colored"),
-        QStringLiteral("color"), QStringLiteral("ongoing"), QStringLiteral("complete"), QStringLiteral("completed"),
+        QStringLiteral("color"), QStringLiteral("full color"), QStringLiteral("full-color"), QStringLiteral("original"),
+        QStringLiteral("anthology"), QStringLiteral("ai generated"), QStringLiteral("ai-generated"),
+        QStringLiteral("dl版"), QStringLiteral("無修正"), QStringLiteral("无修正"),
+        QStringLiteral("ongoing"), QStringLiteral("complete"), QStringLiteral("completed"),
         QStringLiteral("doujinshi"), QStringLiteral("manga"), QStringLiteral("patreon"), QStringLiteral("fanbox"),
         QStringLiteral("fantia"), QStringLiteral("gumroad"), QStringLiteral("dl"), QStringLiteral("web"),
         QStringLiteral("raw"), QStringLiteral("rewrite"), QStringLiteral("translated"), QStringLiteral("ai"),
@@ -84,8 +87,9 @@ TitleVariant buildVariant(const QString& rawSegment) {
     QString s = rawSegment;
 
     // Preserve meaningful chapter/part numbers inside parentheses before stripping brackets
+    // Exclude bare 4-digit release years like (2024) or (1999) so they don't trigger Sequel Lock
     static const QRegularExpression meaningfulParen(
-        QStringLiteral(R"(\(\s*((?:ep|episode|ch|chap|chapter|pt|part|vol|volume|no|issue|book)?\.?\s*(?:\d+|[ivx]{1,4}))\s*\))"),
+        QStringLiteral(R"(\(\s*((?:ep|episode|ch|chap|chapter|pt|part|vol|volume|no|issue|book)?\.?\s*(?:(?!19\d\d\b|20\d\d\b)\d+|[ivx]{1,4}))\s*\))"),
         QRegularExpression::CaseInsensitiveOption);
     s.replace(meaningfulParen, QStringLiteral(" \\1 "));
 
