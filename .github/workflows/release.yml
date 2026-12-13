@@ -46,3 +46,4 @@ jobs:
           files: |
             dist/*.AppImage
             dist/*.sha256
+            packaging/PKGBUILD
