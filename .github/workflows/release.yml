@@ -15,23 +15,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install dependencies
+      - name: Install system dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
             build-essential cmake ninja-build pkg-config \
-            qt6-base-dev qt6-declarative-dev qt6-svg-dev qt6-wayland-dev \
-            qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts \
-            qml6-module-qtquick-templates qml6-module-qtquick-window qml6-module-qtqml-workerscript \
-            qt6-image-formats-plugins \
             libsqlite3-dev libarchive-dev zlib1g-dev libgl1-mesa-dev libvulkan-dev \
-            desktop-file-utils
+            libxkbcommon-dev libwayland-dev desktop-file-utils
+
+      - name: Install Qt 6.8
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          modules: 'qtimageformats qtwayland'
 
       - name: Build AppImage
         env:
           VERSION: ${{ github.ref_name }}
         run: |
           VERSION="${VERSION#v}"
+          export QMAKE="${Qt6_DIR}/bin/qmake6"
           chmod +x scripts/build-appimage.sh
           VERSION="$VERSION" ./scripts/build-appimage.sh
 
