@@ -1,0 +1,185 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import "../theme"
+import "ui"
+
+Rectangle {
+    id: root
+    property var model: null
+    property string pageKey: ""
+    property bool loading: false
+    property string errorText: ""
+    property bool fromWatched: false
+    signal loadMore()
+    signal refresh()
+    signal openDetail(var item)
+    signal contextMenuRequested(var item, real x, real y)
+
+    color: Theme.bgCanvas
+    clip: true
+
+    readonly property string listMode: (pageKey && Settings.pageListModes[pageKey])
+                                       ? Settings.pageListModes[pageKey]
+                                       : Settings.listMode
+    readonly property bool isList: listMode === "listDetailed" || listMode === "listCompact"
+    readonly property bool isDetailedGrid: listMode === "gridDetailed"
+    readonly property int itemCount: model ? model.count : 0
+
+    function scrollToTop() {
+        if (isList) listView.contentY = 0
+        else gridView.contentY = 0
+    }
+
+    // Responsive Poster GridView
+    GridView {
+        id: gridView
+        anchors.fill: parent
+        anchors.leftMargin: 12
+        anchors.rightMargin: 12
+        topMargin: 10
+        bottomMargin: 20
+        visible: !root.isList
+        model: root.isList ? null : root.model
+        clip: true
+        cacheBuffer: 1000
+        boundsBehavior: Flickable.StopAtBounds
+
+        readonly property int targetColWidth: root.isDetailedGrid ? 216 : 192
+        readonly property int cols: Settings.gridColumnCount > 0
+                                    ? Settings.gridColumnCount
+                                    : Math.max(2, Math.floor(Math.max(360, width) / targetColWidth))
+        cellWidth: Math.floor(width / cols)
+        // Strict 2:3 cover height + exact footer height + margins
+        cellHeight: Math.floor((cellWidth - 12) * 1.42) + (root.isDetailedGrid ? 116 : 88)
+
+        delegate: GalleryCardGrid {
+            width: gridView.cellWidth
+            height: gridView.cellHeight
+            galleryData: model.rawMap
+            detailed: root.isDetailedGrid
+            fromWatched: root.fromWatched
+            onOpenDetail: function(item) { root.openDetail(item) }
+            onContextMenuRequested: function(item, x, y) { root.contextMenuRequested(item, x, y) }
+        }
+
+        ScrollBar.vertical: ScrollBar {
+            policy: ScrollBar.AsNeeded
+            width: 8
+            contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Theme.borderNormal }
+            background: Rectangle { color: "transparent" }
+        }
+
+        onContentYChanged: {
+            if (!root.loading && contentHeight > 0 && (contentY + height) > (contentHeight - cellHeight * 2.2)) {
+                root.loadMore()
+            }
+            if (root.fromWatched) watchedDebounce.restart()
+        }
+    }
+
+    // Dense ListView
+    ListView {
+        id: listView
+        anchors.fill: parent
+        topMargin: 8
+        bottomMargin: 20
+        visible: root.isList
+        model: root.isList ? root.model : null
+        clip: true
+        cacheBuffer: 900
+        boundsBehavior: Flickable.StopAtBounds
+
+        delegate: GalleryCardList {
+            width: listView.width
+            galleryData: model.rawMap
+            fromWatched: root.fromWatched
+            onOpenDetail: function(item) { root.openDetail(item) }
+            onContextMenuRequested: function(item, x, y) { root.contextMenuRequested(item, x, y) }
+        }
+
+        ScrollBar.vertical: ScrollBar {
+            policy: ScrollBar.AsNeeded
+            width: 8
+            contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Theme.borderNormal }
+            background: Rectangle { color: "transparent" }
+        }
+
+        onContentYChanged: {
+            if (!root.loading && contentHeight > 0 && (contentY + height) > (contentHeight - 500)) {
+                root.loadMore()
+            }
+            if (root.fromWatched) watchedDebounce.restart()
+        }
+    }
+
+    Timer {
+        id: watchedDebounce
+        interval: 650
+        onTriggered: {
+            if (!root.fromWatched || !root.model) return
+            var firstVisible = root.isList
+                               ? listView.indexAt(10, listView.contentY + 20)
+                               : gridView.indexAt(20, gridView.contentY + 20)
+            if (firstVisible > 0) {
+                var passed = []
+                for (var i = 0; i < firstVisible && i < root.model.count; ++i) {
+                    var idx = root.model.index(i, 0)
+                    passed.push(root.model.data(idx, Qt.UserRole + 1))
+                }
+                if (passed.length > 0) Browse.markWatchedVisibleSeen(passed)
+            }
+        }
+    }
+
+    // Subtle return-to-top button
+    AppButton {
+        visible: (root.isList ? listView.contentY : gridView.contentY) > 650
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.margins: 18
+        iconName: "arrow-up"
+        variant: "secondary"
+        onClicked: root.scrollToTop()
+    }
+
+    // Loading / Error / Empty states
+    Column {
+        anchors.centerIn: parent
+        spacing: 12
+        visible: root.itemCount === 0
+
+        AppIcon {
+            anchors.horizontalCenter: parent.horizontalCenter
+            name: root.loading ? "refresh" : (root.errorText.length > 0 ? "close" : "book-open")
+            size: 28
+            color: root.loading ? Theme.accent : (root.errorText.length > 0 ? Theme.red : Theme.muted)
+            RotationAnimation on rotation {
+                running: root.loading
+                from: 0; to: 360; duration: 1000; loops: Animation.Infinite
+            }
+        }
+
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: root.loading
+                  ? Theme.tr("status.loading")
+                  : (root.errorText.length > 0 ? root.errorText : Theme.tr("empty.noResults"))
+            color: root.errorText.length > 0 ? Theme.red : Theme.fgMuted
+            font.family: Theme.fontSans
+            font.pixelSize: 13
+            wrapMode: Text.WordWrap
+            width: Math.min(440, root.width - 48)
+            horizontalAlignment: Text.AlignHCenter
+        }
+
+        AppButton {
+            anchors.horizontalCenter: parent.horizontalCenter
+            visible: !root.loading && root.errorText.length > 0
+            text: Theme.tr("action.refresh")
+            iconName: "refresh"
+            variant: "accent-subtle"
+            onClicked: root.refresh()
+        }
+    }
+}

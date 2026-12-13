@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Acervo H&C
+GenericName=Leitor de Mangá e Quadrinhos
+Comment=Leitor nativo C++20/Qt6-QML para E-Hentai/ExHentai, Xlecx e nhentai
+Exec=acervo-hc %U
+Icon=app.acervo.hc
+Categories=Graphics;Viewer;
+Keywords=acervo;acervohc;qml;qt6;manga;comics;e-hentai;xlecx;nhentai;
+MimeType=x-scheme-handler/acervo-hc;
+StartupWMClass=app.acervo.hc
+Terminal=false
+X-AppImage-Version=2.0.0

@@ -1,0 +1,26 @@
+# Build directories
+build/
+build-*/
+out/
+dist/
+AppDir/
+*.AppImage
+cmake-build-*/
+
+# IDE / Editors
+.vscode/
+.idea/
+*.user
+.cache/
+compile_commands.json
+
+# Secrets
+secrets/google_oauth.env
+secrets/*.json
+
+# Local runtime artifacts
+*.log
+*.sqlite-wal
+*.sqlite-shm
+
+.claude/

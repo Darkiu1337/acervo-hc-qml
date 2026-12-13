@@ -1,0 +1,1075 @@
+#include "DatabaseManager.h"
+#include "Logger.h"
+
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonValue>
+
+namespace acervo {
+
+namespace {
+
+struct StmtGuard {
+    sqlite3_stmt* stmt = nullptr;
+    ~StmtGuard() {
+        if (stmt) sqlite3_finalize(stmt);
+    }
+};
+
+QString colText(sqlite3_stmt* s, int idx) {
+    const unsigned char* p = sqlite3_column_text(s, idx);
+    if (!p) return {};
+    return QString::fromUtf8(reinterpret_cast<const char*>(p), sqlite3_column_bytes(s, idx));
+}
+
+QByteArray colBlob(sqlite3_stmt* s, int idx) {
+    const void* p = sqlite3_column_blob(s, idx);
+    int len = sqlite3_column_bytes(s, idx);
+    if (!p || len <= 0) return {};
+    return QByteArray(static_cast<const char*>(p), len);
+}
+
+void bindStr(sqlite3_stmt* s, int idx, const QString& val) {
+    const QByteArray utf8 = val.toUtf8();
+    sqlite3_bind_text(s, idx, utf8.constData(), utf8.size(), SQLITE_TRANSIENT);
+}
+
+void bindOptStr(sqlite3_stmt* s, int idx, const QString& val) {
+    if (val.isEmpty()) {
+        sqlite3_bind_null(s, idx);
+    } else {
+        bindStr(s, idx, val);
+    }
+}
+
+} // namespace
+
+DatabaseManager::DatabaseManager(QObject* parent) : QObject(parent) {}
+
+DatabaseManager::~DatabaseManager() {
+    close();
+}
+
+bool DatabaseManager::open(const QString& dbPath) {
+    std::lock_guard lock(m_mutex);
+    if (m_db) close();
+
+    const QByteArray pathUtf8 = dbPath.toUtf8();
+    const int rc = sqlite3_open_v2(pathUtf8.constData(), &m_db,
+                                   SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX,
+                                   nullptr);
+    if (rc != SQLITE_OK) {
+        ACERVO_LOG_ERROR("db", QStringLiteral("Failed to open SQLite DB %1: %2")
+                                   .arg(dbPath, QString::fromUtf8(sqlite3_errmsg(m_db))));
+        close();
+        return false;
+    }
+
+    execSql("PRAGMA journal_mode=WAL;");
+    execSql("PRAGMA synchronous=NORMAL;");
+    execSql("PRAGMA foreign_keys=ON;");
+    execSql("PRAGMA busy_timeout=5000;");
+
+    if (!ensureSchema()) {
+        ACERVO_LOG_ERROR("db", QStringLiteral("Failed to ensure DB schema"));
+        return false;
+    }
+
+    ACERVO_LOG_INFO("db", QStringLiteral("Opened SQLite DB at %1").arg(dbPath));
+    return true;
+}
+
+void DatabaseManager::close() {
+    std::lock_guard lock(m_mutex);
+    if (m_db) {
+        sqlite3_close(m_db);
+        m_db = nullptr;
+    }
+}
+
+bool DatabaseManager::execSql(const char* sql) {
+    if (!m_db) return false;
+    char* err = nullptr;
+    const int rc = sqlite3_exec(m_db, sql, nullptr, nullptr, &err);
+    if (rc != SQLITE_OK) {
+        ACERVO_LOG_ERROR("db", QStringLiteral("SQL error: %1").arg(QString::fromUtf8(err ? err : "unknown")));
+        sqlite3_free(err);
+        return false;
+    }
+    return true;
+}
+
+bool DatabaseManager::ensureSchema() {
+    const char* ddl = R"SQL(
+        CREATE TABLE IF NOT EXISTS local_config (
+            config_key TEXT NOT NULL,
+            sub_config_key TEXT NOT NULL,
+            value TEXT NOT NULL,
+            utime TEXT NOT NULL,
+            PRIMARY KEY (config_key, sub_config_key)
+        );
+        CREATE INDEX IF NOT EXISTS l_idx_u_time ON local_config (utime);
+
+        CREATE TABLE IF NOT EXISTS gallery_group (
+            group_name TEXT NOT NULL PRIMARY KEY,
+            sort_order INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE TABLE IF NOT EXISTS gallery_downloaded_v2 (
+            gid INTEGER NOT NULL PRIMARY KEY,
+            token TEXT NOT NULL,
+            title TEXT NOT NULL,
+            category TEXT NOT NULL,
+            page_count INTEGER NOT NULL,
+            gallery_url TEXT NOT NULL,
+            old_version_gallery_url TEXT,
+            uploader TEXT,
+            publish_time TEXT NOT NULL,
+            download_status_index INTEGER NOT NULL,
+            insert_time TEXT NOT NULL,
+            download_original_image INTEGER NOT NULL DEFAULT 0,
+            priority INTEGER NOT NULL DEFAULT 4,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            group_name TEXT NOT NULL DEFAULT 'Default',
+            tags TEXT NOT NULL DEFAULT '',
+            tag_refresh_time TEXT,
+            sanitized_title TEXT
+        );
+        CREATE INDEX IF NOT EXISTS g_idx_insert_time ON gallery_downloaded_v2 (insert_time);
+        CREATE INDEX IF NOT EXISTS g_idx_sort_order ON gallery_downloaded_v2 (sort_order);
+        CREATE INDEX IF NOT EXISTS g_idx_group_name ON gallery_downloaded_v2 (group_name);
+
+        CREATE TABLE IF NOT EXISTS image (
+            gid INTEGER NOT NULL,
+            url TEXT NOT NULL,
+            original_image_url TEXT,
+            serial_no INTEGER NOT NULL,
+            path TEXT NOT NULL,
+            image_hash TEXT NOT NULL DEFAULT '',
+            download_status_index INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (gid, serial_no)
+        );
+
+        CREATE TABLE IF NOT EXISTS archive_group (
+            group_name TEXT NOT NULL PRIMARY KEY,
+            sort_order INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE TABLE IF NOT EXISTS archive_downloaded_v2 (
+            gid INTEGER NOT NULL PRIMARY KEY,
+            token TEXT NOT NULL,
+            title TEXT NOT NULL,
+            category TEXT NOT NULL,
+            page_count INTEGER NOT NULL,
+            gallery_url TEXT NOT NULL,
+            cover_url TEXT NOT NULL,
+            uploader TEXT,
+            size INTEGER NOT NULL DEFAULT 0,
+            publish_time TEXT NOT NULL,
+            archive_status_index INTEGER NOT NULL DEFAULT 0,
+            archive_page_url TEXT NOT NULL DEFAULT '',
+            download_page_url TEXT,
+            download_url TEXT,
+            is_original INTEGER NOT NULL DEFAULT 1,
+            insert_time TEXT NOT NULL,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            group_name TEXT NOT NULL DEFAULT 'Default',
+            tags TEXT NOT NULL DEFAULT '',
+            tag_refresh_time TEXT,
+            parse_source INTEGER NOT NULL DEFAULT 0,
+            sanitized_title TEXT
+        );
+        CREATE INDEX IF NOT EXISTS a_idx_insert_time ON archive_downloaded_v2 (insert_time);
+        CREATE INDEX IF NOT EXISTS a_idx_sort_order ON archive_downloaded_v2 (sort_order);
+        CREATE INDEX IF NOT EXISTS a_idx_group_name ON archive_downloaded_v2 (group_name);
+
+        CREATE TABLE IF NOT EXISTS gallery_history_v2 (
+            gid INTEGER NOT NULL PRIMARY KEY,
+            json_body TEXT NOT NULL,
+            last_read_time TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_gh2_last_read_time ON gallery_history_v2 (last_read_time);
+
+        CREATE TABLE IF NOT EXISTS tag (
+            namespace TEXT NOT NULL,
+            _key TEXT NOT NULL,
+            translated_namespace TEXT,
+            tag_name TEXT,
+            full_tag_name TEXT,
+            intro TEXT,
+            links TEXT,
+            PRIMARY KEY (namespace, _key)
+        );
+        CREATE INDEX IF NOT EXISTS idx_key ON tag (_key);
+        CREATE INDEX IF NOT EXISTS idx_tagName ON tag (tag_name);
+
+        CREATE TABLE IF NOT EXISTS tag_count (
+            namespace_with_key TEXT NOT NULL PRIMARY KEY,
+            count INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS dio_cache (
+            cache_key TEXT NOT NULL PRIMARY KEY,
+            url TEXT NOT NULL,
+            expire_date INTEGER NOT NULL,
+            content BLOB,
+            headers BLOB
+        );
+        CREATE INDEX IF NOT EXISTS idx_expire_date ON dio_cache (expire_date);
+        CREATE INDEX IF NOT EXISTS idx_url ON dio_cache (url);
+
+        CREATE TABLE IF NOT EXISTS block_rule (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            group_id TEXT NOT NULL,
+            target INTEGER NOT NULL,
+            attribute INTEGER NOT NULL,
+            pattern INTEGER NOT NULL,
+            expression TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_group_id ON block_rule (group_id);
+        CREATE INDEX IF NOT EXISTS idx_target ON block_rule (target);
+    )SQL";
+
+    return execSql(ddl);
+}
+
+void DatabaseManager::importLegacyGetStorageIfNeeded(const QString& gsPath) {
+    if (!QFile::exists(gsPath)) return;
+    if (getConfig(QStringLiteral("qtLegacyGsImported")).has_value()) return;
+
+    QFile f(gsPath);
+    if (!f.open(QIODevice::ReadOnly)) return;
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+    if (!doc.isObject()) return;
+    const QJsonObject root = doc.object();
+
+    auto importKey = [&](const QString& gsKey, const QString& configKey) {
+        if (!root.contains(gsKey)) return;
+        if (getConfig(configKey).has_value()) return;
+        const QJsonValue v = root.value(gsKey);
+        QString serialized;
+        if (v.isString()) {
+            serialized = v.toString();
+        } else if (v.isArray()) {
+            serialized = QString::fromUtf8(QJsonDocument(v.toArray()).toJson(QJsonDocument::Compact));
+        } else if (v.isObject()) {
+            serialized = QString::fromUtf8(QJsonDocument(v.toObject()).toJson(QJsonDocument::Compact));
+        }
+        if (!serialized.isEmpty()) {
+            setConfig(configKey, serialized, QString(), false);
+        }
+    };
+
+    importKey(QStringLiteral("alreadyReadGalleries"), QStringLiteral("alreadyReadGalleries"));
+    importKey(QStringLiteral("localFavorites"), QStringLiteral("localFavorites"));
+    importKey(QStringLiteral("xlecxRecentSearches"), QStringLiteral("xlecxRecentSearches"));
+    if (root.contains(QStringLiteral("xlecx_phpsessid")) || root.contains(QStringLiteral("xlecx_dle_user_id"))) {
+        QJsonObject xSess;
+        xSess[QStringLiteral("phpsessid")] = root.value(QStringLiteral("xlecx_phpsessid")).toString();
+        xSess[QStringLiteral("dleUserId")] = root.value(QStringLiteral("xlecx_dle_user_id")).toString();
+        xSess[QStringLiteral("dlePassword")] = root.value(QStringLiteral("xlecx_dle_password")).toString();
+        xSess[QStringLiteral("username")] = root.value(QStringLiteral("xlecx_username")).toString();
+        setConfig(QStringLiteral("xlecxSession"),
+                  QString::fromUtf8(QJsonDocument(xSess).toJson(QJsonDocument::Compact)),
+                  QString(), false);
+    }
+
+    setConfig(QStringLiteral("qtLegacyGsImported"), QStringLiteral("1"), QString(), false);
+    ACERVO_LOG_INFO("db", QStringLiteral("Imported legacy GetStorage state from %1").arg(gsPath));
+}
+
+std::optional<QString> DatabaseManager::getConfig(const QString& configKey, const QString& subConfigKey) const {
+    auto row = getConfigRow(configKey, subConfigKey);
+    if (!row.has_value()) return std::nullopt;
+    return row->value;
+}
+
+std::optional<LocalConfigRow> DatabaseManager::getConfigRow(const QString& configKey, const QString& subConfigKey) const {
+    std::lock_guard lock(m_mutex);
+    if (!m_db) return std::nullopt;
+
+    StmtGuard g;
+    const char* sql = "SELECT config_key, sub_config_key, value, utime FROM local_config WHERE config_key=? AND sub_config_key=?";
+    if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return std::nullopt;
+    bindStr(g.stmt, 1, configKey);
+    bindStr(g.stmt, 2, subConfigKey);
+    if (sqlite3_step(g.stmt) == SQLITE_ROW) {
+        LocalConfigRow row;
+        row.configKey = colText(g.stmt, 0);
+        row.subConfigKey = colText(g.stmt, 1);
+        row.value = colText(g.stmt, 2);
+        row.utime = colText(g.stmt, 3);
+        return row;
+    }
+    return std::nullopt;
+}
+
+QList<LocalConfigRow> DatabaseManager::getConfigsByKey(const QString& configKey) const {
+    std::lock_guard lock(m_mutex);
+    QList<LocalConfigRow> out;
+    if (!m_db) return out;
+
+    StmtGuard g;
+    const char* sql = "SELECT config_key, sub_config_key, value, utime FROM local_config WHERE config_key=?";
+    if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return out;
+    bindStr(g.stmt, 1, configKey);
+    while (sqlite3_step(g.stmt) == SQLITE_ROW) {
+        out.append({colText(g.stmt, 0), colText(g.stmt, 1), colText(g.stmt, 2), colText(g.stmt, 3)});
+    }
+    return out;
+}
+
+QList<LocalConfigRow> DatabaseManager::getAllConfigs() const {
+    std::lock_guard lock(m_mutex);
+    QList<LocalConfigRow> out;
+    if (!m_db) return out;
+
+    StmtGuard g;
+    const char* sql = "SELECT config_key, sub_config_key, value, utime FROM local_config";
+    if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return out;
+    while (sqlite3_step(g.stmt) == SQLITE_ROW) {
+        out.append({colText(g.stmt, 0), colText(g.stmt, 1), colText(g.stmt, 2), colText(g.stmt, 3)});
+    }
+    return out;
+}
+
+bool DatabaseManager::setConfig(const QString& configKey, const QString& value, const QString& subConfigKey, bool emitSignal) {
+    bool ok = false;
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_db) return false;
+        StmtGuard g;
+        const char* sql = "INSERT OR REPLACE INTO local_config (config_key, sub_config_key, value, utime) VALUES (?, ?, ?, ?)";
+        if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return false;
+        bindStr(g.stmt, 1, configKey);
+        bindStr(g.stmt, 2, subConfigKey);
+        bindStr(g.stmt, 3, value);
+        bindStr(g.stmt, 4, QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
+        ok = (sqlite3_step(g.stmt) == SQLITE_DONE);
+    }
+    if (ok && emitSignal) {
+        emit configMutated(configKey, subConfigKey);
+    }
+    return ok;
+}
+
+bool DatabaseManager::deleteConfig(const QString& configKey, const QString& subConfigKey, bool emitSignal) {
+    bool ok = false;
+    {
+        std::lock_guard lock(m_mutex);
+        if (!m_db) return false;
+        StmtGuard g;
+        const char* sql = "DELETE FROM local_config WHERE config_key=? AND sub_config_key=?";
+        if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return false;
+        bindStr(g.stmt, 1, configKey);
+        bindStr(g.stmt, 2, subConfigKey);
+        ok = (sqlite3_step(g.stmt) == SQLITE_DONE);
+    }
+    if (ok && emitSignal) {
+        emit configMutated(configKey, subConfigKey);
+    }
+    return ok;
+}
+
+bool DatabaseManager::upsertHistory(qint64 gid, const QString& jsonBody, const QString& lastReadTime) {
+    std::lock_guard lock(m_mutex);
+    if (!m_db) return false;
+    StmtGuard g;
+    const char* sql = "INSERT OR REPLACE INTO gallery_history_v2 (gid, json_body, last_read_time) VALUES (?, ?, ?)";
+    if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int64(g.stmt, 1, gid);
+    bindStr(g.stmt, 2, jsonBody);
+    bindStr(g.stmt, 3, lastReadTime);
+    return sqlite3_step(g.stmt) == SQLITE_DONE;
+}
+
+QList<HistoryRow> DatabaseManager::getHistoryPage(int offset, int limit) const {
+    std::lock_guard lock(m_mutex);
+    QList<HistoryRow> out;
+    if (!m_db) return out;
+    StmtGuard g;
+    const char* sql = "SELECT gid, json_body, last_read_time FROM gallery_history_v2 ORDER BY last_read_time DESC LIMIT ? OFFSET ?";
+    if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return out;
+    sqlite3_bind_int(g.stmt, 1, limit);
+    sqlite3_bind_int(g.stmt, 2, offset);
+    while (sqlite3_step(g.stmt) == SQLITE_ROW) {
+        out.append({sqlite3_column_int64(g.stmt, 0), colText(g.stmt, 1), colText(g.stmt, 2)});
+    }
+    return out;
+}
+
+QList<HistoryRow> DatabaseManager::getLatestHistory(int limit) const {
+    return getHistoryPage(0, limit);
+}
+
+int DatabaseManager::countHistory() const {
+    std::lock_guard lock(m_mutex);
+    if (!m_db) return 0;
+    StmtGuard g;
+    if (sqlite3_prepare_v2(m_db, "SELECT COUNT(*) FROM gallery_history_v2", -1, &g.stmt, nullptr) != SQLITE_OK) return 0;
+    return sqlite3_step(g.stmt) == SQLITE_ROW ? sqlite3_column_int(g.stmt, 0) : 0;
+}
+
+bool DatabaseManager::deleteHistory(qint64 gid) {
+    std::lock_guard lock(m_mutex);
+    if (!m_db) return false;
+    StmtGuard g;
+    if (sqlite3_prepare_v2(m_db, "DELETE FROM gallery_history_v2 WHERE gid=?", -1, &g.stmt, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int64(g.stmt, 1, gid);
+    return sqlite3_step(g.stmt) == SQLITE_DONE;
+}
+
+bool DatabaseManager::clearHistory() {
+    std::lock_guard lock(m_mutex);
+    return execSql("DELETE FROM gallery_history_v2;");
+}
+
+QList<BlockRuleRow> DatabaseManager::getAllBlockRules() const {
+    std::lock_guard lock(m_mutex);
+    QList<BlockRuleRow> out;
+    if (!m_db) return out;
+    StmtGuard g;
+    const char* sql = "SELECT id, group_id, target, attribute, pattern, expression FROM block_rule ORDER BY id ASC";
+    if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return out;
+    while (sqlite3_step(g.stmt) == SQLITE_ROW) {
+        BlockRuleRow r;
+        r.id = sqlite3_column_int(g.stmt, 0);
+        r.groupId = colText(g.stmt, 1);
+        r.target = sqlite3_column_int(g.stmt, 2);
+        r.attribute = sqlite3_column_int(g.stmt, 3);
+        r.pattern = sqlite3_column_int(g.stmt, 4);
+        r.expression = colText(g.stmt, 5);
+        out.append(r);
+    }
+    return out;
+}
+
+int DatabaseManager::insertBlockRule(const BlockRuleRow& rule) {
+    std::lock_guard lock(m_mutex);
+    if (!m_db) return -1;
+    StmtGuard g;
+    const char* sql = "INSERT INTO block_rule (group_id, target, attribute, pattern, expression) VALUES (?, ?, ?, ?, ?)";
+    if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return -1;
+    bindStr(g.stmt, 1, rule.groupId);
+    sqlite3_bind_int(g.stmt, 2, rule.target);
+    sqlite3_bind_int(g.stmt, 3, rule.attribute);
+    sqlite3_bind_int(g.stmt, 4, rule.pattern);
+    bindStr(g.stmt, 5, rule.expression);
+    if (sqlite3_step(g.stmt) != SQLITE_DONE) return -1;
+    return static_cast<int>(sqlite3_last_insert_rowid(m_db));
+}
+
+bool DatabaseManager::deleteBlockRuleGroup(const QString& groupId) {
+    std::lock_guard lock(m_mutex);
+    if (!m_db) return false;
+    StmtGuard g;
+    if (sqlite3_prepare_v2(m_db, "DELETE FROM block_rule WHERE group_id=?", -1, &g.stmt, nullptr) != SQLITE_OK) return false;
+    bindStr(g.stmt, 1, groupId);
+    return sqlite3_step(g.stmt) == SQLITE_DONE;
+}
+
+bool DatabaseManager::deleteBlockRule(int id) {
+    std::lock_guard lock(m_mutex);
+    if (!m_db) return false;
+    StmtGuard g;
+    if (sqlite3_prepare_v2(m_db, "DELETE FROM block_rule WHERE id=?", -1, &g.stmt, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int(g.stmt, 1, id);
+    return sqlite3_step(g.stmt) == SQLITE_DONE;
+}
+
+bool DatabaseManager::clearBlockRules() {
+    std::lock_guard lock(m_mutex);
+    return execSql("DELETE FROM block_rule;");
+}
+
+bool DatabaseManager::replaceAllTags(const QList<TagTranslationRow>& rows) {
+    std::lock_guard lock(m_mutex);
+    if (!m_db) return false;
+    if (!execSql("BEGIN IMMEDIATE;")) return false;
+    if (!execSql("DELETE FROM tag;")) {
+        execSql("ROLLBACK;");
+        return false;
+    }
+
+    StmtGuard g;
+    const char* sql = "INSERT OR REPLACE INTO tag (namespace, _key, translated_namespace, tag_name, full_tag_name, intro, links) VALUES (?, ?, ?, ?, ?, ?, ?)";
+    if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) {
+        execSql("ROLLBACK;");
+        return false;
+    }
+
+    for (const auto& r : rows) {
+        sqlite3_reset(g.stmt);
+        bindStr(g.stmt, 1, r.ns);
+        bindStr(g.stmt, 2, r.key);
+        bindOptStr(g.stmt, 3, r.translatedNamespace);
+        bindOptStr(g.stmt, 4, r.tagName);
+        bindOptStr(g.stmt, 5, r.fullTagName);
+        bindOptStr(g.stmt, 6, r.intro);
+        bindOptStr(g.stmt, 7, r.links);
+        sqlite3_step(g.stmt);
+    }
+
+    return execSql("COMMIT;");
+}
+
+QHash<QString, TagTranslationRow> DatabaseManager::lookupTags(const QList<QPair<QString, QString>>& nsKeys) const {
+    std::lock_guard lock(m_mutex);
+    QHash<QString, TagTranslationRow> result;
+    if (!m_db || nsKeys.isEmpty()) return result;
+
+    StmtGuard g;
+    const char* sql = "SELECT namespace, _key, translated_namespace, tag_name, full_tag_name, intro, links FROM tag WHERE namespace=? AND _key=?";
+    if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return result;
+    for (const auto& p : nsKeys) {
+        sqlite3_reset(g.stmt);
+        bindStr(g.stmt, 1, p.first);
+        bindStr(g.stmt, 2, p.second);
+        if (sqlite3_step(g.stmt) == SQLITE_ROW) {
+            TagTranslationRow r{colText(g.stmt, 0), colText(g.stmt, 1), colText(g.stmt, 2),
+                                colText(g.stmt, 3), colText(g.stmt, 4), colText(g.stmt, 5), colText(g.stmt, 6)};
+            result.insert(p.first + QStringLiteral("::") + p.second, r);
+        }
+    }
+    return result;
+}
+
+QList<TagTranslationRow> DatabaseManager::searchTags(const QString& query, int limit) const {
+    std::lock_guard lock(m_mutex);
+    QList<TagTranslationRow> out;
+    if (!m_db || query.trimmed().isEmpty()) return out;
+
+    const QString like = QLatin1Char('%') + query.trimmed() + QLatin1Char('%');
+    StmtGuard g;
+    const char* sql =
+        "SELECT namespace, _key, translated_namespace, tag_name, full_tag_name, intro, links "
+        "FROM tag WHERE _key LIKE ? OR tag_name LIKE ? LIMIT ?";
+    if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return out;
+    bindStr(g.stmt, 1, like);
+    bindStr(g.stmt, 2, like);
+    sqlite3_bind_int(g.stmt, 3, limit);
+    while (sqlite3_step(g.stmt) == SQLITE_ROW) {
+        out.append({colText(g.stmt, 0), colText(g.stmt, 1), colText(g.stmt, 2),
+                    colText(g.stmt, 3), colText(g.stmt, 4), colText(g.stmt, 5), colText(g.stmt, 6)});
+    }
+    return out;
+}
+
+int DatabaseManager::countTags() const {
+    std::lock_guard lock(m_mutex);
+    if (!m_db) return 0;
+    StmtGuard g;
+    if (sqlite3_prepare_v2(m_db, "SELECT COUNT(*) FROM tag", -1, &g.stmt, nullptr) != SQLITE_OK) return 0;
+    return sqlite3_step(g.stmt) == SQLITE_ROW ? sqlite3_column_int(g.stmt, 0) : 0;
+}
+
+bool DatabaseManager::replaceAllTagCounts(const QList<QPair<QString, int>>& rows) {
+    std::lock_guard lock(m_mutex);
+    if (!m_db) return false;
+    if (!execSql("BEGIN IMMEDIATE;")) return false;
+    if (!execSql("DELETE FROM tag_count;")) {
+        execSql("ROLLBACK;");
+        return false;
+    }
+    StmtGuard g;
+    const char* sql = "INSERT OR REPLACE INTO tag_count (namespace_with_key, count) VALUES (?, ?)";
+    if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) {
+        execSql("ROLLBACK;");
+        return false;
+    }
+    for (const auto& p : rows) {
+        sqlite3_reset(g.stmt);
+        bindStr(g.stmt, 1, p.first);
+        sqlite3_bind_int(g.stmt, 2, p.second);
+        sqlite3_step(g.stmt);
+    }
+    return execSql("COMMIT;");
+}
+
+QHash<QString, int> DatabaseManager::lookupTagCounts(const QStringList& nsWithKeys) const {
+    std::lock_guard lock(m_mutex);
+    QHash<QString, int> out;
+    if (!m_db) return out;
+    StmtGuard g;
+    if (sqlite3_prepare_v2(m_db, "SELECT count FROM tag_count WHERE namespace_with_key=?", -1, &g.stmt, nullptr) != SQLITE_OK) return out;
+    for (const QString& k : nsWithKeys) {
+        sqlite3_reset(g.stmt);
+        bindStr(g.stmt, 1, k);
+        if (sqlite3_step(g.stmt) == SQLITE_ROW) {
+            out.insert(k, sqlite3_column_int(g.stmt, 0));
+        }
+    }
+    return out;
+}
+
+int DatabaseManager::countTagCounts() const {
+    std::lock_guard lock(m_mutex);
+    if (!m_db) return 0;
+    StmtGuard g;
+    if (sqlite3_prepare_v2(m_db, "SELECT COUNT(*) FROM tag_count", -1, &g.stmt, nullptr) != SQLITE_OK) return 0;
+    return sqlite3_step(g.stmt) == SQLITE_ROW ? sqlite3_column_int(g.stmt, 0) : 0;
+}
+
+std::optional<HttpCacheRow> DatabaseManager::getHttpCache(const QString& cacheKey) const {
+    std::lock_guard lock(m_mutex);
+    if (!m_db) return std::nullopt;
+    StmtGuard g;
+    const char* sql = "SELECT cache_key, url, expire_date, content, headers FROM dio_cache WHERE cache_key=?";
+    if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return std::nullopt;
+    bindStr(g.stmt, 1, cacheKey);
+    if (sqlite3_step(g.stmt) == SQLITE_ROW) {
+        HttpCacheRow r;
+        r.cacheKey = colText(g.stmt, 0);
+        r.url = colText(g.stmt, 1);
+        r.expireEpochMs = sqlite3_column_int64(g.stmt, 2);
+        r.content = colBlob(g.stmt, 3);
+        r.headers = colBlob(g.stmt, 4);
+        if (r.expireEpochMs > QDateTime::currentMSecsSinceEpoch()) {
+            return r;
+        }
+    }
+    return std::nullopt;
+}
+
+bool DatabaseManager::putHttpCache(const HttpCacheRow& row) {
+    std::lock_guard lock(m_mutex);
+    if (!m_db) return false;
+    StmtGuard g;
+    const char* sql = "INSERT OR REPLACE INTO dio_cache (cache_key, url, expire_date, content, headers) VALUES (?, ?, ?, ?, ?)";
+    if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return false;
+    bindStr(g.stmt, 1, row.cacheKey);
+    bindStr(g.stmt, 2, row.url);
+    sqlite3_bind_int64(g.stmt, 3, row.expireEpochMs);
+    sqlite3_bind_blob(g.stmt, 4, row.content.constData(), row.content.size(), SQLITE_TRANSIENT);
+    sqlite3_bind_blob(g.stmt, 5, row.headers.constData(), row.headers.size(), SQLITE_TRANSIENT);
+    return sqlite3_step(g.stmt) == SQLITE_DONE;
+}
+
+bool DatabaseManager::deleteHttpCacheByUrlPrefix(const QString& prefix) {
+    std::lock_guard lock(m_mutex);
+    if (!m_db) return false;
+    StmtGuard g;
+    if (sqlite3_prepare_v2(m_db, "DELETE FROM dio_cache WHERE url LIKE ?", -1, &g.stmt, nullptr) != SQLITE_OK) return false;
+    bindStr(g.stmt, 1, prefix + QLatin1Char('%'));
+    return sqlite3_step(g.stmt) == SQLITE_DONE;
+}
+
+bool DatabaseManager::pruneExpiredHttpCache() {
+    std::lock_guard lock(m_mutex);
+    if (!m_db) return false;
+    StmtGuard g;
+    if (sqlite3_prepare_v2(m_db, "DELETE FROM dio_cache WHERE expire_date < ?", -1, &g.stmt, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int64(g.stmt, 1, QDateTime::currentMSecsSinceEpoch());
+    return sqlite3_step(g.stmt) == SQLITE_DONE;
+}
+
+bool DatabaseManager::clearHttpCache() {
+    std::lock_guard lock(m_mutex);
+    return execSql("DELETE FROM dio_cache;");
+}
+
+QList<DownloadedGalleryRow> DatabaseManager::getAllDownloadedGalleries() const {
+    std::lock_guard lock(m_mutex);
+    QList<DownloadedGalleryRow> out;
+    if (!m_db) return out;
+    StmtGuard g;
+    const char* sql =
+        "SELECT gid, token, title, category, page_count, gallery_url, old_version_gallery_url, uploader, "
+        "publish_time, download_status_index, insert_time, download_original_image, priority, sort_order, "
+        "group_name, tags, tag_refresh_time, sanitized_title FROM gallery_downloaded_v2 ORDER BY sort_order ASC, insert_time DESC";
+    if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return out;
+    while (sqlite3_step(g.stmt) == SQLITE_ROW) {
+        DownloadedGalleryRow r;
+        r.gid = sqlite3_column_int64(g.stmt, 0);
+        r.token = colText(g.stmt, 1);
+        r.title = colText(g.stmt, 2);
+        r.category = colText(g.stmt, 3);
+        r.pageCount = sqlite3_column_int(g.stmt, 4);
+        r.galleryUrl = colText(g.stmt, 5);
+        r.oldVersionGalleryUrl = colText(g.stmt, 6);
+        r.uploader = colText(g.stmt, 7);
+        r.publishTime = colText(g.stmt, 8);
+        r.downloadStatusIndex = sqlite3_column_int(g.stmt, 9);
+        r.insertTime = colText(g.stmt, 10);
+        r.downloadOriginalImage = sqlite3_column_int(g.stmt, 11) != 0;
+        r.priority = sqlite3_column_int(g.stmt, 12);
+        r.sortOrder = sqlite3_column_int(g.stmt, 13);
+        r.groupName = colText(g.stmt, 14);
+        r.tags = colText(g.stmt, 15);
+        r.tagRefreshTime = colText(g.stmt, 16);
+        r.sanitizedTitle = colText(g.stmt, 17);
+        out.append(r);
+    }
+    return out;
+}
+
+std::optional<DownloadedGalleryRow> DatabaseManager::getDownloadedGallery(qint64 gid) const {
+    std::lock_guard lock(m_mutex);
+    if (!m_db) return std::nullopt;
+    StmtGuard g;
+    const char* sql =
+        "SELECT gid, token, title, category, page_count, gallery_url, old_version_gallery_url, uploader, "
+        "publish_time, download_status_index, insert_time, download_original_image, priority, sort_order, "
+        "group_name, tags, tag_refresh_time, sanitized_title FROM gallery_downloaded_v2 WHERE gid=?";
+    if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return std::nullopt;
+    sqlite3_bind_int64(g.stmt, 1, gid);
+    if (sqlite3_step(g.stmt) == SQLITE_ROW) {
+        DownloadedGalleryRow r;
+        r.gid = sqlite3_column_int64(g.stmt, 0);
+        r.token = colText(g.stmt, 1);
+        r.title = colText(g.stmt, 2);
+        r.category = colText(g.stmt, 3);
+        r.pageCount = sqlite3_column_int(g.stmt, 4);
+        r.galleryUrl = colText(g.stmt, 5);
+        r.oldVersionGalleryUrl = colText(g.stmt, 6);
+        r.uploader = colText(g.stmt, 7);
+        r.publishTime = colText(g.stmt, 8);
+        r.downloadStatusIndex = sqlite3_column_int(g.stmt, 9);
+        r.insertTime = colText(g.stmt, 10);
+        r.downloadOriginalImage = sqlite3_column_int(g.stmt, 11) != 0;
+        r.priority = sqlite3_column_int(g.stmt, 12);
+        r.sortOrder = sqlite3_column_int(g.stmt, 13);
+        r.groupName = colText(g.stmt, 14);
+        r.tags = colText(g.stmt, 15);
+        r.tagRefreshTime = colText(g.stmt, 16);
+        r.sanitizedTitle = colText(g.stmt, 17);
+        return r;
+    }
+    return std::nullopt;
+}
+
+bool DatabaseManager::upsertDownloadedGallery(const DownloadedGalleryRow& r) {
+    std::lock_guard lock(m_mutex);
+    if (!m_db) return false;
+    StmtGuard g;
+    const char* sql =
+        "INSERT OR REPLACE INTO gallery_downloaded_v2 "
+        "(gid, token, title, category, page_count, gallery_url, old_version_gallery_url, uploader, publish_time, "
+        "download_status_index, insert_time, download_original_image, priority, sort_order, group_name, tags, tag_refresh_time, sanitized_title) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+    if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int64(g.stmt, 1, r.gid);
+    bindStr(g.stmt, 2, r.token);
+    bindStr(g.stmt, 3, r.title);
+    bindStr(g.stmt, 4, r.category);
+    sqlite3_bind_int(g.stmt, 5, r.pageCount);
+    bindStr(g.stmt, 6, r.galleryUrl);
+    bindOptStr(g.stmt, 7, r.oldVersionGalleryUrl);
+    bindOptStr(g.stmt, 8, r.uploader);
+    bindStr(g.stmt, 9, r.publishTime);
+    sqlite3_bind_int(g.stmt, 10, r.downloadStatusIndex);
+    bindStr(g.stmt, 11, r.insertTime);
+    sqlite3_bind_int(g.stmt, 12, r.downloadOriginalImage ? 1 : 0);
+    sqlite3_bind_int(g.stmt, 13, r.priority);
+    sqlite3_bind_int(g.stmt, 14, r.sortOrder);
+    bindStr(g.stmt, 15, r.groupName.isEmpty() ? QStringLiteral("Default") : r.groupName);
+    bindStr(g.stmt, 16, r.tags);
+    bindOptStr(g.stmt, 17, r.tagRefreshTime);
+    bindOptStr(g.stmt, 18, r.sanitizedTitle);
+    return sqlite3_step(g.stmt) == SQLITE_DONE;
+}
+
+bool DatabaseManager::updateDownloadedGalleryStatus(qint64 gid, int statusIndex) {
+    std::lock_guard lock(m_mutex);
+    if (!m_db) return false;
+    StmtGuard g;
+    if (sqlite3_prepare_v2(m_db, "UPDATE gallery_downloaded_v2 SET download_status_index=? WHERE gid=?", -1, &g.stmt, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int(g.stmt, 1, statusIndex);
+    sqlite3_bind_int64(g.stmt, 2, gid);
+    return sqlite3_step(g.stmt) == SQLITE_DONE;
+}
+
+bool DatabaseManager::updateDownloadedGalleryGroup(qint64 gid, const QString& groupName) {
+    std::lock_guard lock(m_mutex);
+    if (!m_db) return false;
+    StmtGuard g;
+    if (sqlite3_prepare_v2(m_db, "UPDATE gallery_downloaded_v2 SET group_name=? WHERE gid=?", -1, &g.stmt, nullptr) != SQLITE_OK) return false;
+    bindStr(g.stmt, 1, groupName);
+    sqlite3_bind_int64(g.stmt, 2, gid);
+    return sqlite3_step(g.stmt) == SQLITE_DONE;
+}
+
+bool DatabaseManager::updateDownloadedGalleryPriority(qint64 gid, int priority) {
+    std::lock_guard lock(m_mutex);
+    if (!m_db) return false;
+    StmtGuard g;
+    if (sqlite3_prepare_v2(m_db, "UPDATE gallery_downloaded_v2 SET priority=? WHERE gid=?", -1, &g.stmt, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int(g.stmt, 1, priority);
+    sqlite3_bind_int64(g.stmt, 2, gid);
+    return sqlite3_step(g.stmt) == SQLITE_DONE;
+}
+
+bool DatabaseManager::deleteDownloadedGallery(qint64 gid) {
+    std::lock_guard lock(m_mutex);
+    if (!m_db) return false;
+    deleteGalleryImages(gid);
+    StmtGuard g;
+    if (sqlite3_prepare_v2(m_db, "DELETE FROM gallery_downloaded_v2 WHERE gid=?", -1, &g.stmt, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int64(g.stmt, 1, gid);
+    return sqlite3_step(g.stmt) == SQLITE_DONE;
+}
+
+QList<DownloadedImageRow> DatabaseManager::getGalleryImages(qint64 gid) const {
+    std::lock_guard lock(m_mutex);
+    QList<DownloadedImageRow> out;
+    if (!m_db) return out;
+    StmtGuard g;
+    const char* sql = "SELECT gid, url, original_image_url, serial_no, path, image_hash, download_status_index FROM image WHERE gid=? ORDER BY serial_no ASC";
+    if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return out;
+    sqlite3_bind_int64(g.stmt, 1, gid);
+    while (sqlite3_step(g.stmt) == SQLITE_ROW) {
+        DownloadedImageRow r;
+        r.gid = sqlite3_column_int64(g.stmt, 0);
+        r.url = colText(g.stmt, 1);
+        r.originalImageUrl = colText(g.stmt, 2);
+        r.serialNo = sqlite3_column_int(g.stmt, 3);
+        r.path = colText(g.stmt, 4);
+        r.imageHash = colText(g.stmt, 5);
+        r.downloadStatusIndex = sqlite3_column_int(g.stmt, 6);
+        out.append(r);
+    }
+    return out;
+}
+
+int DatabaseManager::countDownloadedImages(qint64 gid) const {
+    std::lock_guard lock(m_mutex);
+    if (!m_db) return 0;
+    StmtGuard g;
+    if (sqlite3_prepare_v2(m_db, "SELECT COUNT(*) FROM image WHERE gid=? AND download_status_index=2", -1, &g.stmt, nullptr) != SQLITE_OK) return 0;
+    sqlite3_bind_int64(g.stmt, 1, gid);
+    return sqlite3_step(g.stmt) == SQLITE_ROW ? sqlite3_column_int(g.stmt, 0) : 0;
+}
+
+bool DatabaseManager::upsertDownloadedImage(const DownloadedImageRow& r) {
+    std::lock_guard lock(m_mutex);
+    if (!m_db) return false;
+    StmtGuard g;
+    const char* sql = "INSERT OR REPLACE INTO image (gid, url, original_image_url, serial_no, path, image_hash, download_status_index) VALUES (?, ?, ?, ?, ?, ?, ?)";
+    if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int64(g.stmt, 1, r.gid);
+    bindStr(g.stmt, 2, r.url);
+    bindOptStr(g.stmt, 3, r.originalImageUrl);
+    sqlite3_bind_int(g.stmt, 4, r.serialNo);
+    bindStr(g.stmt, 5, r.path);
+    bindStr(g.stmt, 6, r.imageHash);
+    sqlite3_bind_int(g.stmt, 7, r.downloadStatusIndex);
+    return sqlite3_step(g.stmt) == SQLITE_DONE;
+}
+
+bool DatabaseManager::deleteGalleryImages(qint64 gid) {
+    std::lock_guard lock(m_mutex);
+    if (!m_db) return false;
+    StmtGuard g;
+    if (sqlite3_prepare_v2(m_db, "DELETE FROM image WHERE gid=?", -1, &g.stmt, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int64(g.stmt, 1, gid);
+    return sqlite3_step(g.stmt) == SQLITE_DONE;
+}
+
+QStringList DatabaseManager::getGalleryGroups() const {
+    std::lock_guard lock(m_mutex);
+    QStringList out;
+    if (!m_db) return out;
+    StmtGuard g;
+    if (sqlite3_prepare_v2(m_db, "SELECT group_name FROM gallery_group ORDER BY sort_order ASC, group_name ASC", -1, &g.stmt, nullptr) != SQLITE_OK) return out;
+    while (sqlite3_step(g.stmt) == SQLITE_ROW) {
+        out.append(colText(g.stmt, 0));
+    }
+    if (!out.contains(QStringLiteral("Default"))) {
+        out.prepend(QStringLiteral("Default"));
+    }
+    return out;
+}
+
+bool DatabaseManager::ensureGalleryGroup(const QString& groupName) {
+    std::lock_guard lock(m_mutex);
+    if (!m_db || groupName.isEmpty()) return false;
+    StmtGuard g;
+    if (sqlite3_prepare_v2(m_db, "INSERT OR IGNORE INTO gallery_group (group_name, sort_order) VALUES (?, 0)", -1, &g.stmt, nullptr) != SQLITE_OK) return false;
+    bindStr(g.stmt, 1, groupName);
+    return sqlite3_step(g.stmt) == SQLITE_DONE;
+}
+
+bool DatabaseManager::renameGalleryGroup(const QString& oldName, const QString& newName) {
+    std::lock_guard lock(m_mutex);
+    if (!m_db || oldName.isEmpty() || newName.isEmpty()) return false;
+    execSql("BEGIN IMMEDIATE;");
+    ensureGalleryGroup(newName);
+    {
+        StmtGuard g;
+        if (sqlite3_prepare_v2(m_db, "UPDATE gallery_downloaded_v2 SET group_name=? WHERE group_name=?", -1, &g.stmt, nullptr) == SQLITE_OK) {
+            bindStr(g.stmt, 1, newName);
+            bindStr(g.stmt, 2, oldName);
+            sqlite3_step(g.stmt);
+        }
+    }
+    {
+        StmtGuard g;
+        if (sqlite3_prepare_v2(m_db, "DELETE FROM gallery_group WHERE group_name=?", -1, &g.stmt, nullptr) == SQLITE_OK) {
+            bindStr(g.stmt, 1, oldName);
+            sqlite3_step(g.stmt);
+        }
+    }
+    return execSql("COMMIT;");
+}
+
+bool DatabaseManager::deleteGalleryGroup(const QString& groupName) {
+    std::lock_guard lock(m_mutex);
+    if (!m_db || groupName == QLatin1String("Default")) return false;
+    execSql("BEGIN IMMEDIATE;");
+    {
+        StmtGuard g;
+        if (sqlite3_prepare_v2(m_db, "UPDATE gallery_downloaded_v2 SET group_name='Default' WHERE group_name=?", -1, &g.stmt, nullptr) == SQLITE_OK) {
+            bindStr(g.stmt, 1, groupName);
+            sqlite3_step(g.stmt);
+        }
+    }
+    {
+        StmtGuard g;
+        if (sqlite3_prepare_v2(m_db, "DELETE FROM gallery_group WHERE group_name=?", -1, &g.stmt, nullptr) == SQLITE_OK) {
+            bindStr(g.stmt, 1, groupName);
+            sqlite3_step(g.stmt);
+        }
+    }
+    return execSql("COMMIT;");
+}
+
+QList<DownloadedArchiveRow> DatabaseManager::getAllDownloadedArchives() const {
+    std::lock_guard lock(m_mutex);
+    QList<DownloadedArchiveRow> out;
+    if (!m_db) return out;
+    StmtGuard g;
+    const char* sql =
+        "SELECT gid, token, title, category, page_count, gallery_url, cover_url, uploader, size, publish_time, "
+        "archive_status_index, archive_page_url, download_page_url, download_url, is_original, insert_time, "
+        "sort_order, group_name, tags, tag_refresh_time, parse_source, sanitized_title "
+        "FROM archive_downloaded_v2 ORDER BY sort_order ASC, insert_time DESC";
+    if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return out;
+    while (sqlite3_step(g.stmt) == SQLITE_ROW) {
+        DownloadedArchiveRow r;
+        r.gid = sqlite3_column_int64(g.stmt, 0);
+        r.token = colText(g.stmt, 1);
+        r.title = colText(g.stmt, 2);
+        r.category = colText(g.stmt, 3);
+        r.pageCount = sqlite3_column_int(g.stmt, 4);
+        r.galleryUrl = colText(g.stmt, 5);
+        r.coverUrl = colText(g.stmt, 6);
+        r.uploader = colText(g.stmt, 7);
+        r.size = sqlite3_column_int64(g.stmt, 8);
+        r.publishTime = colText(g.stmt, 9);
+        r.archiveStatusIndex = sqlite3_column_int(g.stmt, 10);
+        r.archivePageUrl = colText(g.stmt, 11);
+        r.downloadPageUrl = colText(g.stmt, 12);
+        r.downloadUrl = colText(g.stmt, 13);
+        r.isOriginal = sqlite3_column_int(g.stmt, 14) != 0;
+        r.insertTime = colText(g.stmt, 15);
+        r.sortOrder = sqlite3_column_int(g.stmt, 16);
+        r.groupName = colText(g.stmt, 17);
+        r.tags = colText(g.stmt, 18);
+        r.tagRefreshTime = colText(g.stmt, 19);
+        r.parseSource = sqlite3_column_int(g.stmt, 20);
+        r.sanitizedTitle = colText(g.stmt, 21);
+        out.append(r);
+    }
+    return out;
+}
+
+std::optional<DownloadedArchiveRow> DatabaseManager::getDownloadedArchive(qint64 gid) const {
+    const auto all = getAllDownloadedArchives();
+    for (const auto& r : all) {
+        if (r.gid == gid) return r;
+    }
+    return std::nullopt;
+}
+
+bool DatabaseManager::upsertDownloadedArchive(const DownloadedArchiveRow& r) {
+    std::lock_guard lock(m_mutex);
+    if (!m_db) return false;
+    StmtGuard g;
+    const char* sql =
+        "INSERT OR REPLACE INTO archive_downloaded_v2 "
+        "(gid, token, title, category, page_count, gallery_url, cover_url, uploader, size, publish_time, "
+        "archive_status_index, archive_page_url, download_page_url, download_url, is_original, insert_time, "
+        "sort_order, group_name, tags, tag_refresh_time, parse_source, sanitized_title) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+    if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int64(g.stmt, 1, r.gid);
+    bindStr(g.stmt, 2, r.token);
+    bindStr(g.stmt, 3, r.title);
+    bindStr(g.stmt, 4, r.category);
+    sqlite3_bind_int(g.stmt, 5, r.pageCount);
+    bindStr(g.stmt, 6, r.galleryUrl);
+    bindStr(g.stmt, 7, r.coverUrl);
+    bindOptStr(g.stmt, 8, r.uploader);
+    sqlite3_bind_int64(g.stmt, 9, r.size);
+    bindStr(g.stmt, 10, r.publishTime);
+    sqlite3_bind_int(g.stmt, 11, r.archiveStatusIndex);
+    bindStr(g.stmt, 12, r.archivePageUrl);
+    bindOptStr(g.stmt, 13, r.downloadPageUrl);
+    bindOptStr(g.stmt, 14, r.downloadUrl);
+    sqlite3_bind_int(g.stmt, 15, r.isOriginal ? 1 : 0);
+    bindStr(g.stmt, 16, r.insertTime);
+    sqlite3_bind_int(g.stmt, 17, r.sortOrder);
+    bindStr(g.stmt, 18, r.groupName.isEmpty() ? QStringLiteral("Default") : r.groupName);
+    bindStr(g.stmt, 19, r.tags);
+    bindOptStr(g.stmt, 20, r.tagRefreshTime);
+    sqlite3_bind_int(g.stmt, 21, r.parseSource);
+    bindOptStr(g.stmt, 22, r.sanitizedTitle);
+    return sqlite3_step(g.stmt) == SQLITE_DONE;
+}
+
+bool DatabaseManager::updateDownloadedArchiveStatus(qint64 gid, int statusIndex) {
+    std::lock_guard lock(m_mutex);
+    if (!m_db) return false;
+    StmtGuard g;
+    if (sqlite3_prepare_v2(m_db, "UPDATE archive_downloaded_v2 SET archive_status_index=? WHERE gid=?", -1, &g.stmt, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int(g.stmt, 1, statusIndex);
+    sqlite3_bind_int64(g.stmt, 2, gid);
+    return sqlite3_step(g.stmt) == SQLITE_DONE;
+}
+
+bool DatabaseManager::updateDownloadedArchiveGroup(qint64 gid, const QString& groupName) {
+    std::lock_guard lock(m_mutex);
+    if (!m_db) return false;
+    StmtGuard g;
+    if (sqlite3_prepare_v2(m_db, "UPDATE archive_downloaded_v2 SET group_name=? WHERE gid=?", -1, &g.stmt, nullptr) != SQLITE_OK) return false;
+    bindStr(g.stmt, 1, groupName);
+    sqlite3_bind_int64(g.stmt, 2, gid);
+    return sqlite3_step(g.stmt) == SQLITE_DONE;
+}
+
+bool DatabaseManager::deleteDownloadedArchive(qint64 gid) {
+    std::lock_guard lock(m_mutex);
+    if (!m_db) return false;
+    StmtGuard g;
+    if (sqlite3_prepare_v2(m_db, "DELETE FROM archive_downloaded_v2 WHERE gid=?", -1, &g.stmt, nullptr) != SQLITE_OK) return false;
+    sqlite3_bind_int64(g.stmt, 1, gid);
+    return sqlite3_step(g.stmt) == SQLITE_DONE;
+}
+
+QStringList DatabaseManager::getArchiveGroups() const {
+    std::lock_guard lock(m_mutex);
+    QStringList out;
+    if (!m_db) return out;
+    StmtGuard g;
+    if (sqlite3_prepare_v2(m_db, "SELECT group_name FROM archive_group ORDER BY sort_order ASC, group_name ASC", -1, &g.stmt, nullptr) != SQLITE_OK) return out;
+    while (sqlite3_step(g.stmt) == SQLITE_ROW) {
+        out.append(colText(g.stmt, 0));
+    }
+    if (!out.contains(QStringLiteral("Default"))) {
+        out.prepend(QStringLiteral("Default"));
+    }
+    return out;
+}
+
+bool DatabaseManager::ensureArchiveGroup(const QString& groupName) {
+    std::lock_guard lock(m_mutex);
+    if (!m_db || groupName.isEmpty()) return false;
+    StmtGuard g;
+    if (sqlite3_prepare_v2(m_db, "INSERT OR IGNORE INTO archive_group (group_name, sort_order) VALUES (?, 0)", -1, &g.stmt, nullptr) != SQLITE_OK) return false;
+    bindStr(g.stmt, 1, groupName);
+    return sqlite3_step(g.stmt) == SQLITE_DONE;
+}
+
+} // namespace acervo
