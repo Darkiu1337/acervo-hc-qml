@@ -16,6 +16,8 @@ public:
 
     int count() const;
     void record(const Gallery& g);
+    void upsertFromSync(qint64 gid, const QString& jsonBody, const QString& lastReadTime);
+    void notifyChanged();
     QList<Gallery> getPage(int pageIndex, int pageSize = 100) const;
     Q_INVOKABLE void remove(qint64 gid);
     Q_INVOKABLE void clearAll();

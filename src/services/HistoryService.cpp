@@ -14,9 +14,21 @@ int HistoryService::count() const {
 
 void HistoryService::record(const Gallery& g) {
     if (!m_db || g.gid <= 0) return;
-    const QString json = QString::fromUtf8(QJsonDocument(g.toJson()).toJson(QJsonDocument::Compact));
+    const QString json = QString::fromUtf8(QJsonDocument(g.toFlutterHistoryJson()).toJson(QJsonDocument::Compact));
     const QString ts = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
     m_db->upsertHistory(g.gid, json, ts);
+    emit changed();
+}
+
+void HistoryService::upsertFromSync(qint64 gid, const QString& jsonBody, const QString& lastReadTime) {
+    if (!m_db || gid <= 0 || jsonBody.isEmpty()) return;
+    const QString ts = lastReadTime.isEmpty()
+        ? QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)
+        : lastReadTime;
+    m_db->upsertHistory(gid, jsonBody, ts);
+}
+
+void HistoryService::notifyChanged() {
     emit changed();
 }
 

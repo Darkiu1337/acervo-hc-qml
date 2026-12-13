@@ -172,7 +172,10 @@ struct Gallery {
     bool isFiltered = false;
     QString coverHash;
 
+    QString canonicalUrl() const;
     QJsonObject toJson() const;
+    QJsonObject toFlutterHistoryJson() const;
+    QJsonObject toFlutterGalleryJson() const;
     static Gallery fromJson(const QJsonObject& obj);
     QVariantMap toVariantMap() const;
 };

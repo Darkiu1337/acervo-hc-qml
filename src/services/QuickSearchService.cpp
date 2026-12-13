@@ -155,6 +155,20 @@ void QuickSearchService::importSearchHistory(const QStringList& list, bool persi
     }
 }
 
+void QuickSearchService::importXlecxHistory(const QStringList& list, bool persist) {
+    QStringList dedup;
+    for (const QString& raw : list) {
+        const QString k = raw.trimmed();
+        if (!k.isEmpty() && !dedup.contains(k)) dedup.append(k);
+        if (dedup.size() >= 20) break;
+    }
+    m_xlecxHistory = dedup;
+    if (persist) {
+        saveXlecxHistory();
+        emit changed();
+    }
+}
+
 void QuickSearchService::saveQuickSearches() {
     if (!m_db) return;
     m_db->setConfig(QStringLiteral("quickSearch"),

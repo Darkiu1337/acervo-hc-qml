@@ -1,11 +1,13 @@
 #include "DatabaseManager.h"
 #include "Logger.h"
+#include "../models/GalleryTypes.h"
 
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QSet>
 
 namespace acervo {
 
@@ -241,7 +243,9 @@ bool DatabaseManager::ensureSchema() {
 
 void DatabaseManager::importLegacyGetStorageIfNeeded(const QString& gsPath) {
     if (!QFile::exists(gsPath)) return;
-    if (getConfig(QStringLiteral("qtLegacyGsImported")).has_value()) return;
+    const bool initialDone = getConfig(QStringLiteral("qtLegacyGsImported")).has_value();
+    const bool alreadyReadMerged = getConfig(QStringLiteral("qtLegacyAlreadyReadMergedV2")).has_value();
+    if (initialDone && alreadyReadMerged) return;
 
     QFile f(gsPath);
     if (!f.open(QIODevice::ReadOnly)) return;
@@ -249,39 +253,87 @@ void DatabaseManager::importLegacyGetStorageIfNeeded(const QString& gsPath) {
     if (!doc.isObject()) return;
     const QJsonObject root = doc.object();
 
-    auto importKey = [&](const QString& gsKey, const QString& configKey) {
-        if (!root.contains(gsKey)) return;
-        if (getConfig(configKey).has_value()) return;
-        const QJsonValue v = root.value(gsKey);
-        QString serialized;
-        if (v.isString()) {
-            serialized = v.toString();
-        } else if (v.isArray()) {
-            serialized = QString::fromUtf8(QJsonDocument(v.toArray()).toJson(QJsonDocument::Compact));
-        } else if (v.isObject()) {
-            serialized = QString::fromUtf8(QJsonDocument(v.toObject()).toJson(QJsonDocument::Compact));
-        }
-        if (!serialized.isEmpty()) {
-            setConfig(configKey, serialized, QString(), false);
-        }
-    };
+    if (!initialDone) {
+        auto importKey = [&](const QString& gsKey, const QString& configKey) {
+            if (!root.contains(gsKey)) return;
+            if (getConfig(configKey).has_value()) return;
+            const QJsonValue v = root.value(gsKey);
+            QString serialized;
+            if (v.isString()) {
+                serialized = v.toString();
+            } else if (v.isArray()) {
+                serialized = QString::fromUtf8(QJsonDocument(v.toArray()).toJson(QJsonDocument::Compact));
+            } else if (v.isObject()) {
+                serialized = QString::fromUtf8(QJsonDocument(v.toObject()).toJson(QJsonDocument::Compact));
+            }
+            if (!serialized.isEmpty()) {
+                setConfig(configKey, serialized, QString(), false);
+            }
+        };
 
-    importKey(QStringLiteral("alreadyReadGalleries"), QStringLiteral("alreadyReadGalleries"));
-    importKey(QStringLiteral("localFavorites"), QStringLiteral("localFavorites"));
-    importKey(QStringLiteral("xlecxRecentSearches"), QStringLiteral("xlecxRecentSearches"));
-    if (root.contains(QStringLiteral("xlecx_phpsessid")) || root.contains(QStringLiteral("xlecx_dle_user_id"))) {
-        QJsonObject xSess;
-        xSess[QStringLiteral("phpsessid")] = root.value(QStringLiteral("xlecx_phpsessid")).toString();
-        xSess[QStringLiteral("dleUserId")] = root.value(QStringLiteral("xlecx_dle_user_id")).toString();
-        xSess[QStringLiteral("dlePassword")] = root.value(QStringLiteral("xlecx_dle_password")).toString();
-        xSess[QStringLiteral("username")] = root.value(QStringLiteral("xlecx_username")).toString();
-        setConfig(QStringLiteral("xlecxSession"),
-                  QString::fromUtf8(QJsonDocument(xSess).toJson(QJsonDocument::Compact)),
-                  QString(), false);
+        importKey(QStringLiteral("alreadyReadGalleries"), QStringLiteral("alreadyReadGalleries"));
+        importKey(QStringLiteral("localFavorites"), QStringLiteral("localFavorites"));
+        importKey(QStringLiteral("xlecxRecentSearches"), QStringLiteral("xlecxRecentSearches"));
+        if (root.contains(QStringLiteral("xlecx_phpsessid")) || root.contains(QStringLiteral("xlecx_dle_user_id"))) {
+            QJsonObject xSess;
+            xSess[QStringLiteral("phpsessid")] = root.value(QStringLiteral("xlecx_phpsessid")).toString();
+            xSess[QStringLiteral("dleUserId")] = root.value(QStringLiteral("xlecx_dle_user_id")).toString();
+            xSess[QStringLiteral("dlePassword")] = root.value(QStringLiteral("xlecx_dle_password")).toString();
+            xSess[QStringLiteral("username")] = root.value(QStringLiteral("xlecx_username")).toString();
+            setConfig(QStringLiteral("xlecxSession"),
+                      QString::fromUtf8(QJsonDocument(xSess).toJson(QJsonDocument::Compact)),
+                      QString(), false);
+        }
+
+        setConfig(QStringLiteral("qtLegacyGsImported"), QStringLiteral("1"), QString(), false);
+        ACERVO_LOG_INFO("db", QStringLiteral("Imported legacy GetStorage state from %1").arg(gsPath));
     }
 
-    setConfig(QStringLiteral("qtLegacyGsImported"), QStringLiteral("1"), QString(), false);
-    ACERVO_LOG_INFO("db", QStringLiteral("Imported legacy GetStorage state from %1").arg(gsPath));
+    // One-time non-destructive recovery of legacy Flutter alreadyReadGalleries entries
+    // that were previously dropped when Gallery::fromJson didn't parse gid from galleryUrl.
+    if (!alreadyReadMerged) {
+        QJsonArray legacyArr;
+        const QJsonValue rawLegacy = root.value(QStringLiteral("alreadyReadGalleries"));
+        if (rawLegacy.isArray()) {
+            legacyArr = rawLegacy.toArray();
+        } else if (rawLegacy.isString()) {
+            legacyArr = QJsonDocument::fromJson(rawLegacy.toString().toUtf8()).array();
+        }
+
+        if (!legacyArr.isEmpty()) {
+            QJsonArray existingArr;
+            if (const auto cur = getConfig(QStringLiteral("alreadyReadGalleries")); cur.has_value()) {
+                existingArr = QJsonDocument::fromJson(cur->toUtf8()).array();
+            }
+
+            QJsonArray merged;
+            QSet<qint64> seenGids;
+            int recovered = 0;
+
+            auto ingest = [&](const QJsonArray& arr, bool isLegacy) {
+                for (const auto& v : arr) {
+                    if (!v.isObject()) continue;
+                    const Gallery g = Gallery::fromJson(v.toObject());
+                    if (g.gid <= 0 || seenGids.contains(g.gid)) continue;
+                    seenGids.insert(g.gid);
+                    merged.append(g.toJson());
+                    if (isLegacy) ++recovered;
+                }
+            };
+            ingest(existingArr, false);
+            ingest(legacyArr, true);
+
+            if (recovered > 0) {
+                setConfig(QStringLiteral("alreadyReadGalleries"),
+                          QString::fromUtf8(QJsonDocument(merged).toJson(QJsonDocument::Compact)),
+                          QString(), false);
+                ACERVO_LOG_INFO("db", QStringLiteral("Recovered %1 legacy alreadyReadGalleries entries from %2")
+                                          .arg(recovered)
+                                          .arg(gsPath));
+            }
+        }
+        setConfig(QStringLiteral("qtLegacyAlreadyReadMergedV2"), QStringLiteral("1"), QString(), false);
+    }
 }
 
 std::optional<QString> DatabaseManager::getConfig(const QString& configKey, const QString& subConfigKey) const {

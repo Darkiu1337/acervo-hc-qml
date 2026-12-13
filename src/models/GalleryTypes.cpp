@@ -164,6 +164,22 @@ QVariantMap GalleryArchiveInfo::toVariantMap() const {
     };
 }
 
+QString Gallery::canonicalUrl() const {
+    if (!galleryUrl.trimmed().isEmpty()) return galleryUrl.trimmed();
+    if (gid <= 0) return {};
+    const GallerySource effectiveSource = (source != GallerySource::EH) ? source : sourceFromGid(gid);
+    if (effectiveSource == GallerySource::NHentai) {
+        return QStringLiteral("https://nhentai.net/g/%1/").arg(externalIdFromGid(gid));
+    }
+    if (effectiveSource == GallerySource::Xlecx) {
+        return QStringLiteral("https://xlecx.one/%1-x.html").arg(externalIdFromGid(gid));
+    }
+    if (!token.isEmpty()) {
+        return QStringLiteral("https://e-hentai.org/g/%1/%2/").arg(gid).arg(token);
+    }
+    return {};
+}
+
 QJsonObject Gallery::toJson() const {
     QJsonObject o;
     o[QStringLiteral("gid")] = gid;
@@ -185,7 +201,7 @@ QJsonObject Gallery::toJson() const {
     if (!uploader.isEmpty()) o[QStringLiteral("uploader")] = uploader;
     if (!publishTime.isEmpty()) o[QStringLiteral("publishTime")] = publishTime;
     o[QStringLiteral("isExpunged")] = isExpunged;
-    o[QStringLiteral("galleryUrl")] = galleryUrl;
+    o[QStringLiteral("galleryUrl")] = canonicalUrl();
     o[QStringLiteral("nhentaiFavorites")] = nhentaiFavorites;
     if (!coverHash.isEmpty()) o[QStringLiteral("coverHash")] = coverHash;
     QJsonArray tagArr;
@@ -194,10 +210,100 @@ QJsonObject Gallery::toJson() const {
     return o;
 }
 
+QJsonObject Gallery::toFlutterHistoryJson() const {
+    QJsonObject o;
+    o[QStringLiteral("gid")] = gid;
+    o[QStringLiteral("token")] = token;
+    o[QStringLiteral("source")] = static_cast<int>(source);
+    o[QStringLiteral("galleryUrl")] = canonicalUrl();
+    o[QStringLiteral("title")] = title;
+    o[QStringLiteral("category")] = category;
+    o[QStringLiteral("coverUrl")] = coverUrl;
+    o[QStringLiteral("pageCount")] = pageCount;
+    o[QStringLiteral("rating")] = rating;
+    o[QStringLiteral("language")] = language;
+    o[QStringLiteral("uploader")] = uploader;
+    o[QStringLiteral("publishTime")] = publishTime;
+    o[QStringLiteral("isExpunged")] = isExpunged;
+    if (!altTitle.isEmpty()) o[QStringLiteral("altTitle")] = altTitle;
+    if (!coverHash.isEmpty()) o[QStringLiteral("coverHash")] = coverHash;
+    QJsonArray tagArr;
+    for (const auto& t : tags) {
+        const QString r = t.raw().trimmed();
+        if (!r.isEmpty()) tagArr.append(r);
+    }
+    o[QStringLiteral("tags")] = tagArr;
+    return o;
+}
+
+QJsonObject Gallery::toFlutterGalleryJson() const {
+    QJsonObject o;
+    o[QStringLiteral("gid")] = gid;
+    o[QStringLiteral("token")] = token;
+    o[QStringLiteral("source")] = static_cast<int>(source);
+    o[QStringLiteral("title")] = title;
+    if (!altTitle.isEmpty()) o[QStringLiteral("altTitle")] = altTitle;
+    o[QStringLiteral("category")] = category;
+    o[QStringLiteral("coverUrl")] = coverUrl;
+    o[QStringLiteral("cover")] = QJsonObject{
+        {QStringLiteral("url"), coverUrl},
+        {QStringLiteral("width"), static_cast<double>(coverWidth)},
+        {QStringLiteral("height"), static_cast<double>(coverHeight)},
+        {QStringLiteral("downloadStatus"), 0},
+    };
+    o[QStringLiteral("coverWidth")] = coverWidth;
+    o[QStringLiteral("coverHeight")] = coverHeight;
+    o[QStringLiteral("pageCount")] = pageCount;
+    o[QStringLiteral("rating")] = rating;
+    o[QStringLiteral("hasRated")] = hasRated;
+    o[QStringLiteral("isFavorite")] = isFavorite;
+    if (favoriteTagIndex >= 0) o[QStringLiteral("favoriteTagIndex")] = favoriteTagIndex;
+    if (!favoriteTagName.isEmpty()) o[QStringLiteral("favoriteTagName")] = favoriteTagName;
+    o[QStringLiteral("language")] = language;
+    o[QStringLiteral("uploader")] = uploader;
+    o[QStringLiteral("publishTime")] = publishTime;
+    o[QStringLiteral("isExpunged")] = isExpunged;
+    o[QStringLiteral("galleryUrl")] = canonicalUrl();
+    o[QStringLiteral("nhentaiFavorites")] = nhentaiFavorites;
+    if (!coverHash.isEmpty()) o[QStringLiteral("coverHash")] = coverHash;
+
+    QJsonObject tagMap;
+    QJsonArray extTags;
+    for (const auto& t : tags) {
+        if (t.ns.isEmpty()) {
+            if (!t.key.isEmpty()) extTags.append(t.key);
+            continue;
+        }
+        QJsonArray nsArr = tagMap.value(t.ns).toArray();
+        nsArr.append(QJsonObject{
+            {QStringLiteral("tagData"), QJsonObject{
+                {QStringLiteral("namespace"), t.ns},
+                {QStringLiteral("key"), t.key},
+            }},
+        });
+        tagMap[t.ns] = nsArr;
+    }
+    o[QStringLiteral("tags")] = tagMap;
+    o[QStringLiteral("externalTags")] = extTags;
+    return o;
+}
+
 Gallery Gallery::fromJson(const QJsonObject& obj) {
     Gallery g;
+    g.galleryUrl = obj.value(QStringLiteral("galleryUrl")).toString();
     g.gid = obj.value(QStringLiteral("gid")).toVariant().toLongLong();
     g.token = obj.value(QStringLiteral("token")).toString();
+
+    // Flutter's GalleryHistoryModel omits "gid" and "token", deriving them from "galleryUrl"
+    std::optional<ParsedGalleryUrl> parsedUrl;
+    if ((g.gid <= 0 || g.token.isEmpty()) && !g.galleryUrl.isEmpty()) {
+        parsedUrl = ParsedGalleryUrl::tryParse(g.galleryUrl);
+        if (parsedUrl.has_value()) {
+            if (g.gid <= 0) g.gid = parsedUrl->gid;
+            if (g.token.isEmpty()) g.token = parsedUrl->token;
+        }
+    }
+
     if (obj.contains(QStringLiteral("source"))) {
         const QJsonValue sv = obj.value(QStringLiteral("source"));
         if (sv.isString()) {
@@ -205,10 +311,13 @@ Gallery Gallery::fromJson(const QJsonObject& obj) {
             if (s == QLatin1String("xlecx")) g.source = GallerySource::Xlecx;
             else if (s == QLatin1String("nhentai")) g.source = GallerySource::NHentai;
             else if (s == QLatin1String("eh")) g.source = GallerySource::EH;
-            else g.source = sourceFromGid(g.gid);
+            else g.source = parsedUrl.has_value() ? parsedUrl->source : sourceFromGid(g.gid);
         } else {
-            g.source = static_cast<GallerySource>(sv.toInt(static_cast<int>(sourceFromGid(g.gid))));
+            g.source = static_cast<GallerySource>(
+                sv.toInt(static_cast<int>(parsedUrl.has_value() ? parsedUrl->source : sourceFromGid(g.gid))));
         }
+    } else if (parsedUrl.has_value()) {
+        g.source = parsedUrl->source;
     } else {
         g.source = sourceFromGid(g.gid);
     }
@@ -218,10 +327,21 @@ Gallery Gallery::fromJson(const QJsonObject& obj) {
     if (obj.contains(QStringLiteral("coverUrl"))) {
         g.coverUrl = obj.value(QStringLiteral("coverUrl")).toString();
     } else if (obj.contains(QStringLiteral("cover"))) {
-        g.coverUrl = obj.value(QStringLiteral("cover")).toObject().value(QStringLiteral("url")).toString();
+        const QJsonObject coverObj = obj.value(QStringLiteral("cover")).toObject();
+        g.coverUrl = coverObj.value(QStringLiteral("url")).toString();
+        if (!obj.contains(QStringLiteral("coverWidth"))) {
+            g.coverWidth = coverObj.value(QStringLiteral("width")).toInt(250);
+        }
+        if (!obj.contains(QStringLiteral("coverHeight"))) {
+            g.coverHeight = coverObj.value(QStringLiteral("height")).toInt(350);
+        }
     }
-    g.coverWidth = obj.value(QStringLiteral("coverWidth")).toInt(250);
-    g.coverHeight = obj.value(QStringLiteral("coverHeight")).toInt(350);
+    if (obj.contains(QStringLiteral("coverWidth"))) {
+        g.coverWidth = obj.value(QStringLiteral("coverWidth")).toInt(250);
+    }
+    if (obj.contains(QStringLiteral("coverHeight"))) {
+        g.coverHeight = obj.value(QStringLiteral("coverHeight")).toInt(350);
+    }
     g.pageCount = obj.value(QStringLiteral("pageCount")).toInt(0);
     g.rating = obj.value(QStringLiteral("rating")).toDouble(0.0);
     g.hasRated = obj.value(QStringLiteral("hasRated")).toBool(false);
@@ -232,17 +352,31 @@ Gallery Gallery::fromJson(const QJsonObject& obj) {
     g.uploader = obj.value(QStringLiteral("uploader")).toString();
     g.publishTime = obj.value(QStringLiteral("publishTime")).toString();
     g.isExpunged = obj.value(QStringLiteral("isExpunged")).toBool(false);
-    g.galleryUrl = obj.value(QStringLiteral("galleryUrl")).toString();
     g.nhentaiFavorites = obj.value(QStringLiteral("nhentaiFavorites")).toInt(0);
     g.coverHash = obj.value(QStringLiteral("coverHash")).toString();
 
     const QJsonValue tagsVal = obj.value(QStringLiteral("tags"));
     if (tagsVal.isArray()) {
         for (const auto& v : tagsVal.toArray()) {
-            if (v.isObject()) g.tags.append(GalleryTag::fromJson(v.toObject()));
+            if (v.isObject()) {
+                g.tags.append(GalleryTag::fromJson(v.toObject()));
+            } else if (v.isString()) {
+                // Flutter GalleryHistoryModel stores tags as ["namespace:key", ...]
+                const QString rawTag = v.toString().trimmed();
+                if (rawTag.isEmpty()) continue;
+                GalleryTag t;
+                const int colon = rawTag.indexOf(QLatin1Char(':'));
+                if (colon > 0) {
+                    t.ns = rawTag.left(colon).trimmed();
+                    t.key = rawTag.mid(colon + 1).trimmed();
+                } else {
+                    t.key = rawTag;
+                }
+                if (!t.key.isEmpty()) g.tags.append(std::move(t));
+            }
         }
     } else if (tagsVal.isObject()) {
-        // Legacy Flutter format: { "namespace": [ { "tagData": { "namespace", "key" } } ] }
+        // Legacy Flutter Gallery format: { "namespace": [ { "tagData": { "namespace", "key" } } ] }
         const QJsonObject mapObj = tagsVal.toObject();
         for (auto it = mapObj.begin(); it != mapObj.end(); ++it) {
             for (const auto& item : it.value().toArray()) {
@@ -253,6 +387,16 @@ Gallery Gallery::fromJson(const QJsonObject& obj) {
                     t.key = td.value(QStringLiteral("key")).toString();
                     g.tags.append(t);
                 }
+            }
+        }
+    }
+    if (g.tags.isEmpty() && obj.value(QStringLiteral("externalTags")).isArray()) {
+        for (const auto& v : obj.value(QStringLiteral("externalTags")).toArray()) {
+            const QString s = v.toString().trimmed();
+            if (!s.isEmpty()) {
+                GalleryTag t;
+                t.key = s;
+                g.tags.append(std::move(t));
             }
         }
     }

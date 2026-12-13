@@ -235,7 +235,14 @@ QJsonArray AlreadyReadService::exportJson() const {
 }
 
 void AlreadyReadService::replaceFromSync(const QList<Gallery>& merged) {
-    m_entries = merged;
+    m_entries.clear();
+    QSet<qint64> seen;
+    for (Gallery g : merged) {
+        if (g.gid <= 0 || seen.contains(g.gid)) continue;
+        seen.insert(g.gid);
+        g.isAlreadyRead = true;
+        m_entries.append(std::move(g));
+    }
     rebuildIndex();
     save();
     emit changed();

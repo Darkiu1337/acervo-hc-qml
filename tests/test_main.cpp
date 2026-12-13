@@ -16,6 +16,7 @@
 #include "network/GoogleSyncClient.h"
 #include "network/NHentaiClient.h"
 #include "network/XlecxParser.h"
+#include "services/AlreadyReadService.h"
 #include "services/BlockRuleService.h"
 #include "services/DownloadService.h"
 #include "services/GalleryIdentityMatcher.h"
@@ -351,6 +352,233 @@ private slots:
         a.gid = 1; a.source = GallerySource::EH; a.title = QStringLiteral("[Jane Doe] Summer Story (2024) [English]"); a.pageCount = 24;
         b.gid = kNHentaiGidOffset + 1; b.source = GallerySource::NHentai; b.title = QStringLiteral("[Jane Doe] Summer Story [Portuguese]"); b.pageCount = 24;
         QVERIFY(GalleryIdentityMatcher::match(GalleryIdentity::extract(a), GalleryIdentity::extract(b)).matched);
+    }
+
+    void testFlutterGalleryHistoryModelParsingAndRoundtrip() {
+        // Real Flutter GalleryHistoryModel shape: NO "gid", NO "token", string "tags"
+        const QJsonObject nhObj{
+            {QStringLiteral("galleryUrl"), QStringLiteral("https://nhentai.net/g/703823/")},
+            {QStringLiteral("title"), QStringLiteral("NH Sample")},
+            {QStringLiteral("category"), QStringLiteral("Doujinshi")},
+            {QStringLiteral("coverUrl"), QStringLiteral("https://t.nhentai.net/galleries/1/cover.jpg")},
+            {QStringLiteral("pageCount"), 32},
+            {QStringLiteral("rating"), 4.5},
+            {QStringLiteral("language"), QStringLiteral("english")},
+            {QStringLiteral("uploader"), QString()},
+            {QStringLiteral("publishTime"), QStringLiteral("2026-12-01")},
+            {QStringLiteral("isExpunged"), false},
+            {QStringLiteral("tags"), QJsonArray{QStringLiteral("language:english"), QStringLiteral("artist:alice"), QStringLiteral("sole female")}},
+            {QStringLiteral("coverHash"), QStringLiteral("0123456789abcdef0123456789abcdef")},
+        };
+        const Gallery nh = Gallery::fromJson(nhObj);
+        QCOMPARE(nh.gid, kNHentaiGidOffset + 703823LL);
+        QCOMPARE(nh.source, GallerySource::NHentai);
+        QCOMPARE(nh.token, QStringLiteral("nhentai"));
+        QCOMPARE(nh.tags.size(), 3);
+        QCOMPARE(nh.tags[0].ns, QStringLiteral("language"));
+        QCOMPARE(nh.tags[0].key, QStringLiteral("english"));
+        QCOMPARE(nh.tags[2].ns, QString());
+        QCOMPARE(nh.tags[2].key, QStringLiteral("sole female"));
+
+        const QJsonObject ehObj{
+            {QStringLiteral("galleryUrl"), QStringLiteral("https://exhentai.org/g/4328681/cc33a6845c/")},
+            {QStringLiteral("title"), QStringLiteral("EH Sample")},
+            {QStringLiteral("tags"), QJsonArray{QStringLiteral("parody:original")}},
+        };
+        const Gallery eh = Gallery::fromJson(ehObj);
+        QCOMPARE(eh.gid, 4328681LL);
+        QCOMPARE(eh.token, QStringLiteral("cc33a6845c"));
+        QCOMPARE(eh.source, GallerySource::EH);
+
+        // Verify Flutter-compatible serialization always provides non-null strings and string tags
+        const QJsonObject histJson = nh.toFlutterHistoryJson();
+        QVERIFY(histJson.value(QStringLiteral("galleryUrl")).isString());
+        QVERIFY(histJson.value(QStringLiteral("language")).isString());
+        QVERIFY(histJson.value(QStringLiteral("uploader")).isString());
+        QVERIFY(histJson.value(QStringLiteral("publishTime")).isString());
+        QVERIFY(histJson.value(QStringLiteral("tags")).isArray());
+        QCOMPARE(histJson.value(QStringLiteral("tags")).toArray().first().toString(), QStringLiteral("language:english"));
+
+        const QJsonObject favJson = nh.toFlutterGalleryJson();
+        QVERIFY(favJson.value(QStringLiteral("cover")).isObject());
+        QVERIFY(favJson.value(QStringLiteral("tags")).isObject());
+        QVERIFY(favJson.value(QStringLiteral("externalTags")).isArray());
+        const Gallery reparsedFav = Gallery::fromJson(favJson);
+        QCOMPARE(reparsedFav.gid, nh.gid);
+        QCOMPARE(reparsedFav.coverUrl, nh.coverUrl);
+    }
+
+    void testFlutterGoogleSyncPayloadMergeCompatibility() {
+        // Remote snapshot shaped exactly like Flutter's GoogleSyncPayload v1
+        const QJsonObject flutterAlreadyReadItem{
+            {QStringLiteral("galleryUrl"), QStringLiteral("https://nhentai.net/g/703823/")},
+            {QStringLiteral("title"), QStringLiteral("Flutter Read 1")},
+            {QStringLiteral("category"), QStringLiteral("Doujinshi")},
+            {QStringLiteral("coverUrl"), QStringLiteral("https://example.com/1.jpg")},
+            {QStringLiteral("pageCount"), 20},
+            {QStringLiteral("rating"), 4.5},
+            {QStringLiteral("language"), QStringLiteral("english")},
+            {QStringLiteral("uploader"), QString()},
+            {QStringLiteral("publishTime"), QStringLiteral("2026-12-01")},
+            {QStringLiteral("isExpunged"), false},
+            {QStringLiteral("tags"), QJsonArray{QStringLiteral("language:english")}},
+        };
+        const QJsonObject qmlAlreadyReadItem{
+            {QStringLiteral("gid"), 999001},
+            {QStringLiteral("token"), QStringLiteral("abcdef1234")},
+            {QStringLiteral("galleryUrl"), QStringLiteral("https://e-hentai.org/g/999001/abcdef1234/")},
+            {QStringLiteral("title"), QStringLiteral("QML Read 2")},
+            {QStringLiteral("category"), QStringLiteral("Manga")},
+            {QStringLiteral("coverUrl"), QStringLiteral("https://example.com/2.jpg")},
+            {QStringLiteral("pageCount"), 10},
+            {QStringLiteral("rating"), 4.0},
+            {QStringLiteral("tags"), QJsonArray{}},
+        };
+
+        const QJsonObject remote{
+            {QStringLiteral("schemaVersion"), 1},
+            {QStringLiteral("alreadyRead"), QJsonObject{
+                {QStringLiteral("updatedAtMs"), 1000},
+                {QStringLiteral("items"), QJsonArray{flutterAlreadyReadItem}},
+                {QStringLiteral("deletedIds"), QJsonObject{{QStringLiteral("55"), 900}}},
+            }},
+            {QStringLiteral("readProgress"), QJsonObject{
+                {QStringLiteral("4328681"), QJsonObject{{QStringLiteral("value"), QStringLiteral("17")}, {QStringLiteral("updatedAtMs"), 2000}}},
+            }},
+            {QStringLiteral("history"), QJsonObject{
+                {QStringLiteral("updatedAtMs"), 2000},
+                {QStringLiteral("items"), QJsonArray{QJsonObject{
+                    {QStringLiteral("gid"), 4328681},
+                    {QStringLiteral("jsonBody"), QString::fromUtf8(QJsonDocument(flutterAlreadyReadItem).toJson(QJsonDocument::Compact))},
+                    {QStringLiteral("lastReadTime"), QStringLiteral("2026-12-08 20:07:12.000")},
+                }}},
+            }},
+            {QStringLiteral("quickSearch"), QJsonObject{
+                {QStringLiteral("updatedAtMs"), 2000},
+                {QStringLiteral("entries"), QJsonObject{{QStringLiteral("FavQuery"), QJsonObject{{QStringLiteral("keyword"), QStringLiteral("english")}}}}},
+                {QStringLiteral("deletedNames"), QJsonObject{}},
+            }},
+            {QStringLiteral("searchHistory"), QJsonObject{
+                {QStringLiteral("updatedAtMs"), 2000},
+                {QStringLiteral("items"), QJsonArray{QStringLiteral("remote term")}},
+            }},
+            {QStringLiteral("ehAccount"), QJsonObject{
+                {QStringLiteral("updatedAtMs"), 2000},
+                {QStringLiteral("cookiesJson"), QStringLiteral("[\"ipb_member_id=123; Path=/\", \"ipb_pass_hash=deadbeef; Path=/\"]")},
+            }},
+        };
+
+        const QJsonObject local{
+            {QStringLiteral("schemaVersion"), 1},
+            {QStringLiteral("sourceDeviceId"), QStringLiteral("qml-test")},
+            {QStringLiteral("alreadyRead"), QJsonObject{
+                {QStringLiteral("updatedAtMs"), 3000},
+                {QStringLiteral("items"), QJsonArray{qmlAlreadyReadItem}},
+            }},
+            {QStringLiteral("readProgress"), QJsonObject{
+                {QStringLiteral("4328681"), QJsonObject{{QStringLiteral("value"), QStringLiteral("5")}, {QStringLiteral("updatedAtMs"), 1000}}},
+            }},
+            {QStringLiteral("history"), QJsonObject{
+                {QStringLiteral("updatedAtMs"), 3000},
+                {QStringLiteral("items"), QJsonArray{qmlAlreadyReadItem}},
+            }},
+            {QStringLiteral("quickSearch"), QJsonObject{
+                {QStringLiteral("updatedAtMs"), 3000},
+                {QStringLiteral("entries"), QJsonObject{{QStringLiteral("LocalQuery"), QJsonObject{{QStringLiteral("keyword"), QStringLiteral("manga")}}}}},
+            }},
+            {QStringLiteral("searchHistory"), QJsonObject{
+                {QStringLiteral("updatedAtMs"), 3000},
+                {QStringLiteral("items"), QJsonArray{QStringLiteral("local term")}},
+            }},
+            {QStringLiteral("ehAccount"), QJsonObject{
+                {QStringLiteral("updatedAtMs"), 0},
+            }},
+        };
+
+        const QJsonObject merged = GoogleSyncService::mergePayloads(local, remote, {});
+
+        // Both Flutter (no gid) and QML alreadyRead items MUST be present
+        const QJsonArray arItems = merged.value(QStringLiteral("alreadyRead")).toObject().value(QStringLiteral("items")).toArray();
+        QCOMPARE(arItems.size(), 2);
+        QCOMPARE(merged.value(QStringLiteral("alreadyRead")).toObject().value(QStringLiteral("deletedIds")).toObject().value(QStringLiteral("55")).toInt(), 900);
+
+        // String readProgress "17" with newer timestamp MUST win over local "5"
+        const QJsonObject rpEntry = merged.value(QStringLiteral("readProgress")).toObject().value(QStringLiteral("4328681")).toObject();
+        QCOMPARE(rpEntry.value(QStringLiteral("value")).toString(), QStringLiteral("17"));
+
+        // History MUST preserve both Flutter SyncHistoryEntry and QML entry in SyncHistoryEntry format
+        const QJsonArray hItems = merged.value(QStringLiteral("history")).toObject().value(QStringLiteral("items")).toArray();
+        QCOMPARE(hItems.size(), 2);
+        QVERIFY(hItems[0].toObject().contains(QStringLiteral("jsonBody")));
+
+        // QuickSearch & SearchHistory MUST keep Flutter wrapper structure
+        const QJsonObject qsEntries = merged.value(QStringLiteral("quickSearch")).toObject().value(QStringLiteral("entries")).toObject();
+        QVERIFY(qsEntries.contains(QStringLiteral("FavQuery")));
+        QVERIFY(qsEntries.contains(QStringLiteral("LocalQuery")));
+        const QJsonArray shItems = merged.value(QStringLiteral("searchHistory")).toObject().value(QStringLiteral("items")).toArray();
+        QCOMPARE(shItems.size(), 2);
+
+        // Logged-out local ehAccount must NOT wipe out logged-in remote Flutter ehAccount
+        QVERIFY(!merged.value(QStringLiteral("ehAccount")).toObject().value(QStringLiteral("cookiesJson")).toString().isEmpty());
+    }
+
+    void testLegacyGetStorageAlreadyReadRecovery() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        DatabaseManager db;
+        QVERIFY(db.open(tmp.filePath(QStringLiteral("recover.sqlite"))));
+
+        // Simulate a user who already migrated earlier and ended up with 1 QML entry
+        db.setConfig(QStringLiteral("qtLegacyGsImported"), QStringLiteral("1"), QString(), false);
+        db.setConfig(QStringLiteral("alreadyReadGalleries"),
+                     QStringLiteral("[{\"gid\":999001,\"token\":\"abcdef1234\",\"galleryUrl\":\"https://e-hentai.org/g/999001/abcdef1234/\",\"title\":\"QML Item\"}]"),
+                     QString(), false);
+
+        // Create legacy Flutter acervo_hc.gs containing Flutter GalleryHistoryModel entries (no gid)
+        const QString gsPath = tmp.filePath(QStringLiteral("acervo_hc.gs"));
+        QFile gs(gsPath);
+        QVERIFY(gs.open(QIODevice::WriteOnly));
+        const QJsonObject gsRoot{
+            {QStringLiteral("alreadyReadGalleries"), QJsonArray{
+                QJsonObject{
+                    {QStringLiteral("galleryUrl"), QStringLiteral("https://nhentai.net/g/703823/")},
+                    {QStringLiteral("title"), QStringLiteral("Legacy NH")},
+                    {QStringLiteral("category"), QStringLiteral("Doujinshi")},
+                    {QStringLiteral("coverUrl"), QString()},
+                    {QStringLiteral("pageCount"), 20},
+                    {QStringLiteral("rating"), 4.5},
+                    {QStringLiteral("language"), QStringLiteral("english")},
+                    {QStringLiteral("uploader"), QString()},
+                    {QStringLiteral("publishTime"), QStringLiteral("2026-12-01")},
+                    {QStringLiteral("isExpunged"), false},
+                    {QStringLiteral("tags"), QJsonArray{QStringLiteral("language:english")}},
+                },
+                QJsonObject{
+                    {QStringLiteral("galleryUrl"), QStringLiteral("https://exhentai.org/g/4328681/cc33a6845c/")},
+                    {QStringLiteral("title"), QStringLiteral("Legacy EX")},
+                    {QStringLiteral("category"), QStringLiteral("Manga")},
+                    {QStringLiteral("coverUrl"), QString()},
+                    {QStringLiteral("pageCount"), 30},
+                    {QStringLiteral("rating"), 4.8},
+                    {QStringLiteral("language"), QStringLiteral("portuguese")},
+                    {QStringLiteral("uploader"), QStringLiteral("u")},
+                    {QStringLiteral("publishTime"), QStringLiteral("2026-12-02")},
+                    {QStringLiteral("isExpunged"), false},
+                    {QStringLiteral("tags"), QJsonArray{QStringLiteral("language:portuguese")}},
+                },
+            }},
+        };
+        gs.write(QJsonDocument(gsRoot).toJson(QJsonDocument::Compact));
+        gs.close();
+
+        db.importLegacyGetStorageIfNeeded(gsPath);
+
+        AlreadyReadService ar(&db);
+        ar.load();
+        QCOMPARE(ar.count(), 3);
+        QVERIFY(ar.isDirectlyRead(999001));
+        QVERIFY(ar.isDirectlyRead(kNHentaiGidOffset + 703823LL));
+        QVERIFY(ar.isDirectlyRead(4328681LL));
     }
 };
 
