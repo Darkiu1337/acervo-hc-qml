@@ -107,6 +107,29 @@ bool DatabaseManager::execSql(const char* sql) {
     return true;
 }
 
+bool DatabaseManager::tableHasColumn(const char* table, const char* col) const {
+    if (!m_db) return false;
+    const QByteArray sql = QStringLiteral("PRAGMA table_info(\"%1\")").arg(QString::fromLatin1(table)).toUtf8();
+    StmtGuard g;
+    if (sqlite3_prepare_v2(m_db, sql.constData(), -1, &g.stmt, nullptr) != SQLITE_OK) return false;
+    while (sqlite3_step(g.stmt) == SQLITE_ROW) {
+        if (colText(g.stmt, 1).compare(QString::fromLatin1(col), Qt::CaseInsensitive) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void DatabaseManager::detectColumnConventions() {
+    m_historyCamel = tableHasColumn("gallery_history_v2", "jsonBody");
+    m_tagCamel = tableHasColumn("tag", "tagName");
+    m_tagCountCamel = tableHasColumn("tag_count", "namespaceWithKey");
+    m_cacheCamel = tableHasColumn("dio_cache", "cacheKey");
+    m_imageCamel = tableHasColumn("image", "serialNo");
+    m_galleryGroupCamel = tableHasColumn("gallery_group", "groupName");
+    m_archiveGroupCamel = tableHasColumn("archive_group", "groupName");
+}
+
 bool DatabaseManager::ensureSchema() {
     const char* ddl = R"SQL(
         CREATE TABLE IF NOT EXISTS local_config (
@@ -196,7 +219,6 @@ bool DatabaseManager::ensureSchema() {
             json_body TEXT NOT NULL,
             last_read_time TEXT NOT NULL
         );
-        CREATE INDEX IF NOT EXISTS idx_gh2_last_read_time ON gallery_history_v2 (last_read_time);
 
         CREATE TABLE IF NOT EXISTS tag (
             namespace TEXT NOT NULL,
@@ -209,7 +231,6 @@ bool DatabaseManager::ensureSchema() {
             PRIMARY KEY (namespace, _key)
         );
         CREATE INDEX IF NOT EXISTS idx_key ON tag (_key);
-        CREATE INDEX IF NOT EXISTS idx_tagName ON tag (tag_name);
 
         CREATE TABLE IF NOT EXISTS tag_count (
             namespace_with_key TEXT NOT NULL PRIMARY KEY,
@@ -223,7 +244,6 @@ bool DatabaseManager::ensureSchema() {
             content BLOB,
             headers BLOB
         );
-        CREATE INDEX IF NOT EXISTS idx_expire_date ON dio_cache (expire_date);
         CREATE INDEX IF NOT EXISTS idx_url ON dio_cache (url);
 
         CREATE TABLE IF NOT EXISTS block_rule (
@@ -238,7 +258,19 @@ bool DatabaseManager::ensureSchema() {
         CREATE INDEX IF NOT EXISTS idx_target ON block_rule (target);
     )SQL";
 
-    return execSql(ddl);
+    if (!execSql(ddl)) return false;
+    detectColumnConventions();
+
+    execSql(m_historyCamel
+                ? "CREATE INDEX IF NOT EXISTS idx_gh2_last_read_time ON gallery_history_v2 (\"lastReadTime\");"
+                : "CREATE INDEX IF NOT EXISTS idx_gh2_last_read_time ON gallery_history_v2 (last_read_time);");
+    execSql(m_tagCamel
+                ? "CREATE INDEX IF NOT EXISTS idx_tagName ON tag (\"tagName\");"
+                : "CREATE INDEX IF NOT EXISTS idx_tagName ON tag (tag_name);");
+    execSql(m_cacheCamel
+                ? "CREATE INDEX IF NOT EXISTS idx_expire_date ON dio_cache (\"expireDate\");"
+                : "CREATE INDEX IF NOT EXISTS idx_expire_date ON dio_cache (expire_date);");
+    return true;
 }
 
 void DatabaseManager::importLegacyGetStorageIfNeeded(const QString& gsPath) {
@@ -433,7 +465,9 @@ bool DatabaseManager::upsertHistory(qint64 gid, const QString& jsonBody, const Q
     std::lock_guard lock(m_mutex);
     if (!m_db) return false;
     StmtGuard g;
-    const char* sql = "INSERT OR REPLACE INTO gallery_history_v2 (gid, json_body, last_read_time) VALUES (?, ?, ?)";
+    const char* sql = m_historyCamel
+        ? "INSERT OR REPLACE INTO gallery_history_v2 (gid, \"jsonBody\", \"lastReadTime\") VALUES (?, ?, ?)"
+        : "INSERT OR REPLACE INTO gallery_history_v2 (gid, json_body, last_read_time) VALUES (?, ?, ?)";
     if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return false;
     sqlite3_bind_int64(g.stmt, 1, gid);
     bindStr(g.stmt, 2, jsonBody);
@@ -446,7 +480,9 @@ QList<HistoryRow> DatabaseManager::getHistoryPage(int offset, int limit) const {
     QList<HistoryRow> out;
     if (!m_db) return out;
     StmtGuard g;
-    const char* sql = "SELECT gid, json_body, last_read_time FROM gallery_history_v2 ORDER BY last_read_time DESC LIMIT ? OFFSET ?";
+    const char* sql = m_historyCamel
+        ? "SELECT gid, \"jsonBody\", \"lastReadTime\" FROM gallery_history_v2 ORDER BY \"lastReadTime\" DESC LIMIT ? OFFSET ?"
+        : "SELECT gid, json_body, last_read_time FROM gallery_history_v2 ORDER BY last_read_time DESC LIMIT ? OFFSET ?";
     if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return out;
     sqlite3_bind_int(g.stmt, 1, limit);
     sqlite3_bind_int(g.stmt, 2, offset);
@@ -550,7 +586,9 @@ bool DatabaseManager::replaceAllTags(const QList<TagTranslationRow>& rows) {
     }
 
     StmtGuard g;
-    const char* sql = "INSERT OR REPLACE INTO tag (namespace, _key, translated_namespace, tag_name, full_tag_name, intro, links) VALUES (?, ?, ?, ?, ?, ?, ?)";
+    const char* sql = m_tagCamel
+        ? "INSERT OR REPLACE INTO tag (namespace, _key, \"translatedNamespace\", \"tagName\", \"fullTagName\", intro, links) VALUES (?, ?, ?, ?, ?, ?, ?)"
+        : "INSERT OR REPLACE INTO tag (namespace, _key, translated_namespace, tag_name, full_tag_name, intro, links) VALUES (?, ?, ?, ?, ?, ?, ?)";
     if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) {
         execSql("ROLLBACK;");
         return false;
@@ -581,7 +619,9 @@ QHash<QString, TagTranslationRow> DatabaseManager::lookupTags(const QList<QPair<
     if (!m_db || nsKeys.isEmpty()) return result;
 
     StmtGuard g;
-    const char* sql = "SELECT namespace, _key, translated_namespace, tag_name, full_tag_name, intro, links FROM tag WHERE namespace=? AND _key=?";
+    const char* sql = m_tagCamel
+        ? "SELECT namespace, _key, \"translatedNamespace\", \"tagName\", \"fullTagName\", intro, links FROM tag WHERE namespace=? AND _key=?"
+        : "SELECT namespace, _key, translated_namespace, tag_name, full_tag_name, intro, links FROM tag WHERE namespace=? AND _key=?";
     if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return result;
     for (const auto& p : nsKeys) {
         sqlite3_reset(g.stmt);
@@ -603,9 +643,11 @@ QList<TagTranslationRow> DatabaseManager::searchTags(const QString& query, int l
 
     const QString like = QLatin1Char('%') + query.trimmed() + QLatin1Char('%');
     StmtGuard g;
-    const char* sql =
-        "SELECT namespace, _key, translated_namespace, tag_name, full_tag_name, intro, links "
-        "FROM tag WHERE _key LIKE ? OR tag_name LIKE ? LIMIT ?";
+    const char* sql = m_tagCamel
+        ? "SELECT namespace, _key, \"translatedNamespace\", \"tagName\", \"fullTagName\", intro, links "
+          "FROM tag WHERE _key LIKE ? OR \"tagName\" LIKE ? LIMIT ?"
+        : "SELECT namespace, _key, translated_namespace, tag_name, full_tag_name, intro, links "
+          "FROM tag WHERE _key LIKE ? OR tag_name LIKE ? LIMIT ?";
     if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return out;
     bindStr(g.stmt, 1, like);
     bindStr(g.stmt, 2, like);
@@ -634,7 +676,9 @@ bool DatabaseManager::replaceAllTagCounts(const QList<QPair<QString, int>>& rows
         return false;
     }
     StmtGuard g;
-    const char* sql = "INSERT OR REPLACE INTO tag_count (namespace_with_key, count) VALUES (?, ?)";
+    const char* sql = m_tagCountCamel
+        ? "INSERT OR REPLACE INTO tag_count (\"namespaceWithKey\", count) VALUES (?, ?)"
+        : "INSERT OR REPLACE INTO tag_count (namespace_with_key, count) VALUES (?, ?)";
     if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) {
         execSql("ROLLBACK;");
         return false;
@@ -657,7 +701,10 @@ QHash<QString, int> DatabaseManager::lookupTagCounts(const QStringList& nsWithKe
     QHash<QString, int> out;
     if (!m_db) return out;
     StmtGuard g;
-    if (sqlite3_prepare_v2(m_db, "SELECT count FROM tag_count WHERE namespace_with_key=?", -1, &g.stmt, nullptr) != SQLITE_OK) return out;
+    const char* sql = m_tagCountCamel
+        ? "SELECT count FROM tag_count WHERE \"namespaceWithKey\"=?"
+        : "SELECT count FROM tag_count WHERE namespace_with_key=?";
+    if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return out;
     for (const QString& k : nsWithKeys) {
         sqlite3_reset(g.stmt);
         bindStr(g.stmt, 1, k);
@@ -680,7 +727,9 @@ std::optional<HttpCacheRow> DatabaseManager::getHttpCache(const QString& cacheKe
     std::lock_guard lock(m_mutex);
     if (!m_db) return std::nullopt;
     StmtGuard g;
-    const char* sql = "SELECT cache_key, url, expire_date, content, headers FROM dio_cache WHERE cache_key=?";
+    const char* sql = m_cacheCamel
+        ? "SELECT \"cacheKey\", url, \"expireDate\", content, headers FROM dio_cache WHERE \"cacheKey\"=?"
+        : "SELECT cache_key, url, expire_date, content, headers FROM dio_cache WHERE cache_key=?";
     if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return std::nullopt;
     bindStr(g.stmt, 1, cacheKey);
     if (sqlite3_step(g.stmt) == SQLITE_ROW) {
@@ -701,7 +750,9 @@ bool DatabaseManager::putHttpCache(const HttpCacheRow& row) {
     std::lock_guard lock(m_mutex);
     if (!m_db) return false;
     StmtGuard g;
-    const char* sql = "INSERT OR REPLACE INTO dio_cache (cache_key, url, expire_date, content, headers) VALUES (?, ?, ?, ?, ?)";
+    const char* sql = m_cacheCamel
+        ? "INSERT OR REPLACE INTO dio_cache (\"cacheKey\", url, \"expireDate\", content, headers) VALUES (?, ?, ?, ?, ?)"
+        : "INSERT OR REPLACE INTO dio_cache (cache_key, url, expire_date, content, headers) VALUES (?, ?, ?, ?, ?)";
     if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return false;
     bindStr(g.stmt, 1, row.cacheKey);
     bindStr(g.stmt, 2, row.url);
@@ -728,7 +779,10 @@ bool DatabaseManager::pruneExpiredHttpCache() {
     std::lock_guard lock(m_mutex);
     if (!m_db) return false;
     StmtGuard g;
-    if (sqlite3_prepare_v2(m_db, "DELETE FROM dio_cache WHERE expire_date < ?", -1, &g.stmt, nullptr) != SQLITE_OK) return false;
+    const char* sql = m_cacheCamel
+        ? "DELETE FROM dio_cache WHERE \"expireDate\" < ?"
+        : "DELETE FROM dio_cache WHERE expire_date < ?";
+    if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return false;
     sqlite3_bind_int64(g.stmt, 1, QDateTime::currentMSecsSinceEpoch());
     return sqlite3_step(g.stmt) == SQLITE_DONE;
 }
@@ -895,7 +949,9 @@ QList<DownloadedImageRow> DatabaseManager::getGalleryImages(qint64 gid) const {
     QList<DownloadedImageRow> out;
     if (!m_db) return out;
     StmtGuard g;
-    const char* sql = "SELECT gid, url, original_image_url, serial_no, path, image_hash, download_status_index FROM image WHERE gid=? ORDER BY serial_no ASC";
+    const char* sql = m_imageCamel
+        ? "SELECT gid, url, \"originalImageUrl\", \"serialNo\", path, \"imageHash\", \"downloadStatusIndex\" FROM image WHERE gid=? ORDER BY \"serialNo\" ASC"
+        : "SELECT gid, url, original_image_url, serial_no, path, image_hash, download_status_index FROM image WHERE gid=? ORDER BY serial_no ASC";
     if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return out;
     sqlite3_bind_int64(g.stmt, 1, gid);
     while (sqlite3_step(g.stmt) == SQLITE_ROW) {
@@ -916,7 +972,10 @@ int DatabaseManager::countDownloadedImages(qint64 gid) const {
     std::lock_guard lock(m_mutex);
     if (!m_db) return 0;
     StmtGuard g;
-    if (sqlite3_prepare_v2(m_db, "SELECT COUNT(*) FROM image WHERE gid=? AND download_status_index=2", -1, &g.stmt, nullptr) != SQLITE_OK) return 0;
+    const char* sql = m_imageCamel
+        ? "SELECT COUNT(*) FROM image WHERE gid=? AND \"downloadStatusIndex\"=2"
+        : "SELECT COUNT(*) FROM image WHERE gid=? AND download_status_index=2";
+    if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return 0;
     sqlite3_bind_int64(g.stmt, 1, gid);
     return sqlite3_step(g.stmt) == SQLITE_ROW ? sqlite3_column_int(g.stmt, 0) : 0;
 }
@@ -926,7 +985,10 @@ QHash<qint64, int> DatabaseManager::countAllDownloadedImages() const {
     QHash<qint64, int> out;
     if (!m_db) return out;
     StmtGuard g;
-    if (sqlite3_prepare_v2(m_db, "SELECT gid, COUNT(*) FROM image WHERE download_status_index=2 GROUP BY gid", -1, &g.stmt, nullptr) != SQLITE_OK) {
+    const char* sql = m_imageCamel
+        ? "SELECT gid, COUNT(*) FROM image WHERE \"downloadStatusIndex\"=2 GROUP BY gid"
+        : "SELECT gid, COUNT(*) FROM image WHERE download_status_index=2 GROUP BY gid";
+    if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) {
         return out;
     }
     while (sqlite3_step(g.stmt) == SQLITE_ROW) {
@@ -939,7 +1001,9 @@ bool DatabaseManager::upsertDownloadedImage(const DownloadedImageRow& r) {
     std::lock_guard lock(m_mutex);
     if (!m_db) return false;
     StmtGuard g;
-    const char* sql = "INSERT OR REPLACE INTO image (gid, url, original_image_url, serial_no, path, image_hash, download_status_index) VALUES (?, ?, ?, ?, ?, ?, ?)";
+    const char* sql = m_imageCamel
+        ? "INSERT OR REPLACE INTO image (gid, url, \"originalImageUrl\", \"serialNo\", path, \"imageHash\", \"downloadStatusIndex\") VALUES (?, ?, ?, ?, ?, ?, ?)"
+        : "INSERT OR REPLACE INTO image (gid, url, original_image_url, serial_no, path, image_hash, download_status_index) VALUES (?, ?, ?, ?, ?, ?, ?)";
     if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return false;
     sqlite3_bind_int64(g.stmt, 1, r.gid);
     bindStr(g.stmt, 2, r.url);
@@ -965,7 +1029,10 @@ QStringList DatabaseManager::getGalleryGroups() const {
     QStringList out;
     if (!m_db) return out;
     StmtGuard g;
-    if (sqlite3_prepare_v2(m_db, "SELECT group_name FROM gallery_group ORDER BY sort_order ASC, group_name ASC", -1, &g.stmt, nullptr) != SQLITE_OK) return out;
+    const char* sql = m_galleryGroupCamel
+        ? "SELECT \"groupName\" FROM gallery_group ORDER BY \"sortOrder\" ASC, \"groupName\" ASC"
+        : "SELECT group_name FROM gallery_group ORDER BY sort_order ASC, group_name ASC";
+    if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return out;
     while (sqlite3_step(g.stmt) == SQLITE_ROW) {
         out.append(colText(g.stmt, 0));
     }
@@ -979,7 +1046,10 @@ bool DatabaseManager::ensureGalleryGroup(const QString& groupName) {
     std::lock_guard lock(m_mutex);
     if (!m_db || groupName.isEmpty()) return false;
     StmtGuard g;
-    if (sqlite3_prepare_v2(m_db, "INSERT OR IGNORE INTO gallery_group (group_name, sort_order) VALUES (?, 0)", -1, &g.stmt, nullptr) != SQLITE_OK) return false;
+    const char* sql = m_galleryGroupCamel
+        ? "INSERT OR IGNORE INTO gallery_group (\"groupName\", \"sortOrder\") VALUES (?, 0)"
+        : "INSERT OR IGNORE INTO gallery_group (group_name, sort_order) VALUES (?, 0)";
+    if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return false;
     bindStr(g.stmt, 1, groupName);
     return sqlite3_step(g.stmt) == SQLITE_DONE;
 }
@@ -1007,7 +1077,10 @@ bool DatabaseManager::renameGalleryGroup(const QString& oldName, const QString& 
     }
     {
         StmtGuard g;
-        if (sqlite3_prepare_v2(m_db, "DELETE FROM gallery_group WHERE group_name=?", -1, &g.stmt, nullptr) != SQLITE_OK) {
+        const char* sql = m_galleryGroupCamel
+            ? "DELETE FROM gallery_group WHERE \"groupName\"=?"
+            : "DELETE FROM gallery_group WHERE group_name=?";
+        if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) {
             execSql("ROLLBACK;");
             return false;
         }
@@ -1038,7 +1111,10 @@ bool DatabaseManager::deleteGalleryGroup(const QString& groupName) {
     }
     {
         StmtGuard g;
-        if (sqlite3_prepare_v2(m_db, "DELETE FROM gallery_group WHERE group_name=?", -1, &g.stmt, nullptr) != SQLITE_OK) {
+        const char* sql = m_galleryGroupCamel
+            ? "DELETE FROM gallery_group WHERE \"groupName\"=?"
+            : "DELETE FROM gallery_group WHERE group_name=?";
+        if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) {
             execSql("ROLLBACK;");
             return false;
         }
@@ -1199,7 +1275,10 @@ QStringList DatabaseManager::getArchiveGroups() const {
     QStringList out;
     if (!m_db) return out;
     StmtGuard g;
-    if (sqlite3_prepare_v2(m_db, "SELECT group_name FROM archive_group ORDER BY sort_order ASC, group_name ASC", -1, &g.stmt, nullptr) != SQLITE_OK) return out;
+    const char* sql = m_archiveGroupCamel
+        ? "SELECT \"groupName\" FROM archive_group ORDER BY \"sortOrder\" ASC, \"groupName\" ASC"
+        : "SELECT group_name FROM archive_group ORDER BY sort_order ASC, group_name ASC";
+    if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return out;
     while (sqlite3_step(g.stmt) == SQLITE_ROW) {
         out.append(colText(g.stmt, 0));
     }
@@ -1213,7 +1292,10 @@ bool DatabaseManager::ensureArchiveGroup(const QString& groupName) {
     std::lock_guard lock(m_mutex);
     if (!m_db || groupName.isEmpty()) return false;
     StmtGuard g;
-    if (sqlite3_prepare_v2(m_db, "INSERT OR IGNORE INTO archive_group (group_name, sort_order) VALUES (?, 0)", -1, &g.stmt, nullptr) != SQLITE_OK) return false;
+    const char* sql = m_archiveGroupCamel
+        ? "INSERT OR IGNORE INTO archive_group (\"groupName\", \"sortOrder\") VALUES (?, 0)"
+        : "INSERT OR IGNORE INTO archive_group (group_name, sort_order) VALUES (?, 0)";
+    if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return false;
     bindStr(g.stmt, 1, groupName);
     return sqlite3_step(g.stmt) == SQLITE_DONE;
 }

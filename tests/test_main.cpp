@@ -580,6 +580,65 @@ private slots:
         QVERIFY(ar.isDirectlyRead(kNHentaiGidOffset + 703823LL));
         QVERIFY(ar.isDirectlyRead(4328681LL));
     }
+
+    void testFlutterCamelCaseSqliteTables() {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        const QString dbPath = tmp.filePath(QStringLiteral("flutter_drift.sqlite"));
+
+        // Pre-create Flutter Drift camelCase tables before DatabaseManager::open()
+        sqlite3* raw = nullptr;
+        QCOMPARE(sqlite3_open(dbPath.toUtf8().constData(), &raw), SQLITE_OK);
+        const char* flutterDdl =
+            "CREATE TABLE gallery_history_v2 (gid INTEGER NOT NULL PRIMARY KEY, jsonBody TEXT NOT NULL, lastReadTime TEXT NOT NULL);"
+            "CREATE TABLE tag (namespace TEXT NOT NULL, _key TEXT NOT NULL, translatedNamespace TEXT, tagName TEXT, fullTagName TEXT, intro TEXT, links TEXT, PRIMARY KEY (namespace, _key));"
+            "CREATE TABLE tag_count (namespaceWithKey TEXT NOT NULL PRIMARY KEY, count INTEGER NOT NULL);"
+            "CREATE TABLE dio_cache (cacheKey TEXT NOT NULL PRIMARY KEY, url TEXT NOT NULL, expireDate INTEGER NOT NULL, content BLOB, headers BLOB);"
+            "CREATE TABLE image (gid INTEGER NOT NULL, url TEXT NOT NULL, originalImageUrl TEXT, serialNo INTEGER NOT NULL, path TEXT NOT NULL, imageHash TEXT NOT NULL, downloadStatusIndex INTEGER NOT NULL, PRIMARY KEY (gid, serialNo));"
+            "CREATE TABLE gallery_group (groupName TEXT NOT NULL PRIMARY KEY, sortOrder INTEGER NOT NULL DEFAULT 0);"
+            "CREATE TABLE archive_group (groupName TEXT NOT NULL PRIMARY KEY, sortOrder INTEGER NOT NULL DEFAULT 0);"
+            "INSERT INTO gallery_history_v2 (gid, jsonBody, lastReadTime) VALUES (4328681, '{\"galleryUrl\":\"https://exhentai.org/g/4328681/cc33a6845c/\",\"title\":\"Flutter Hist\"}', '2026-12-08 20:07:25.000');";
+        char* err = nullptr;
+        QCOMPARE(sqlite3_exec(raw, flutterDdl, nullptr, nullptr, &err), SQLITE_OK);
+        if (err) sqlite3_free(err);
+        sqlite3_close(raw);
+
+        DatabaseManager db;
+        QVERIFY(db.open(dbPath));
+
+        // 1. gallery_history_v2 read + write
+        const auto rows = db.getHistoryPage(0, 10);
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(rows[0].gid, 4328681LL);
+        QVERIFY(rows[0].jsonBody.contains(QStringLiteral("Flutter Hist")));
+        QVERIFY(db.upsertHistory(999, QStringLiteral("{\"title\":\"New\"}"), QStringLiteral("2026-12-13 20:00:00")));
+        QCOMPARE(db.getHistoryPage(0, 10).size(), 2);
+
+        // 2. tag & tag_count
+        QVERIFY(db.replaceAllTags({{QStringLiteral("language"), QStringLiteral("english"), QStringLiteral("Idioma"), QStringLiteral("Inglês"), QString(), QString(), QString()}}));
+        QCOMPARE(db.searchTags(QStringLiteral("Inglês"), 10).size(), 1);
+        QVERIFY(db.replaceAllTagCounts({{QStringLiteral("language:english"), 42}}));
+        QCOMPARE(db.lookupTagCounts({QStringLiteral("language:english")}).value(QStringLiteral("language:english")), 42);
+
+        // 3. dio_cache
+        HttpCacheRow cacheRow;
+        cacheRow.cacheKey = QStringLiteral("k1");
+        cacheRow.url = QStringLiteral("https://example.com/a");
+        cacheRow.expireEpochMs = QDateTime::currentMSecsSinceEpoch() + 60000;
+        cacheRow.content = QByteArray("hello");
+        QVERIFY(db.putHttpCache(cacheRow));
+        QVERIFY(db.getHttpCache(QStringLiteral("k1")).has_value());
+
+        // 4. image, gallery_group, archive_group
+        QVERIFY(db.ensureGalleryGroup(QStringLiteral("MyGroup")));
+        QVERIFY(db.getGalleryGroups().contains(QStringLiteral("MyGroup")));
+        QVERIFY(db.ensureArchiveGroup(QStringLiteral("MyArch")));
+        QVERIFY(db.getArchiveGroups().contains(QStringLiteral("MyArch")));
+        DownloadedImageRow imgRow;
+        imgRow.gid = 1; imgRow.url = QStringLiteral("u"); imgRow.serialNo = 0; imgRow.path = QStringLiteral("p"); imgRow.downloadStatusIndex = 2;
+        QVERIFY(db.upsertDownloadedImage(imgRow));
+        QCOMPARE(db.countDownloadedImages(1), 1);
+    }
 };
 
 QTEST_GUILESS_MAIN(AcervoTests)

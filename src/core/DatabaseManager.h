@@ -204,9 +204,20 @@ signals:
 private:
     bool execSql(const char* sql);
     bool ensureSchema();
+    bool tableHasColumn(const char* table, const char* col) const;
+    void detectColumnConventions();
 
     mutable std::recursive_mutex m_mutex;
     sqlite3* m_db = nullptr;
+
+    // Auto-detected Flutter (Drift) camelCase vs QML snake_case column conventions
+    bool m_historyCamel = false;
+    bool m_tagCamel = false;
+    bool m_tagCountCamel = false;
+    bool m_cacheCamel = false;
+    bool m_imageCamel = false;
+    bool m_galleryGroupCamel = false;
+    bool m_archiveGroupCamel = false;
 };
 
 } // namespace acervo

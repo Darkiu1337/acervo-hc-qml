@@ -960,22 +960,41 @@ void GoogleSyncService::performSync(const QString& mode) {
                                                });
             };
 
-            if (mode == QLatin1String("upload") || fileId.isEmpty()) {
+            if (fileId.isEmpty()) {
+                if (mode == QLatin1String("download")) {
+                    fail(QStringLiteral("Nenhum backup encontrado na nuvem"));
+                    return;
+                }
                 uploadObj(self->buildLocalPayload());
                 return;
             }
 
             self->m_client->downloadFile(token, fileId, [self, epoch, mode, uploadObj, fail](bool okDl, QByteArray data, QString errDl) {
                 if (!self || self->m_syncEpoch != epoch) return;
-                if (!okDl) { fail(errDl); return; }
+                if (!okDl) {
+                    if (mode == QLatin1String("upload")) {
+                        uploadObj(self->buildLocalPayload());
+                        return;
+                    }
+                    fail(errDl);
+                    return;
+                }
                 const QByteArray plain = GoogleSyncClient::gzipDecompress(data);
                 if (plain.isEmpty()) {
+                    if (mode == QLatin1String("upload")) {
+                        uploadObj(self->buildLocalPayload());
+                        return;
+                    }
                     fail(QStringLiteral("Falha ao descomprimir backup da nuvem (arquivo corrompido ou grande demais)"));
                     return;
                 }
                 QJsonParseError pe;
                 const QJsonDocument doc = QJsonDocument::fromJson(plain, &pe);
                 if (pe.error != QJsonParseError::NoError || !doc.isObject()) {
+                    if (mode == QLatin1String("upload")) {
+                        uploadObj(self->buildLocalPayload());
+                        return;
+                    }
                     fail(QStringLiteral("Backup da nuvem com JSON inválido: %1").arg(pe.errorString()));
                     return;
                 }
@@ -997,8 +1016,34 @@ void GoogleSyncService::performSync(const QString& mode) {
                     return;
                 }
 
-                const QJsonObject merged = mergePayloads(self->buildLocalPayload(), remoteObj,
-                                                         self->m_settings ? self->m_settings->syncCategories() : QVariantMap{});
+                const QVariantMap cats = self->m_settings ? self->m_settings->syncCategories() : QVariantMap{};
+                if (mode == QLatin1String("upload")) {
+                    // Overwrite enabled local categories while preserving disabled & Flutter-only sections
+                    const QJsonObject localObj = self->buildLocalPayload();
+                    QJsonObject out = remoteObj;
+                    out[QStringLiteral("schemaVersion")] = 1;
+                    out[QStringLiteral("updatedAtMs")] = localObj.value(QStringLiteral("updatedAtMs"));
+                    out[QStringLiteral("sourceDeviceId")] = localObj.value(QStringLiteral("sourceDeviceId"));
+                    auto catOn = [&](const QString& k) { return cats.value(k, true).toBool(); };
+                    if (catOn(QStringLiteral("alreadyRead"))) out[QStringLiteral("alreadyRead")] = localObj.value(QStringLiteral("alreadyRead"));
+                    if (catOn(QStringLiteral("favorites"))) out[QStringLiteral("localFavorites")] = localObj.value(QStringLiteral("localFavorites"));
+                    if (catOn(QStringLiteral("readProgress"))) out[QStringLiteral("readProgress")] = localObj.value(QStringLiteral("readProgress"));
+                    if (catOn(QStringLiteral("history"))) out[QStringLiteral("history")] = localObj.value(QStringLiteral("history"));
+                    if (catOn(QStringLiteral("watchedProgress"))) out[QStringLiteral("watchedProgress")] = localObj.value(QStringLiteral("watchedProgress"));
+                    if (catOn(QStringLiteral("accountsAndCookies"))) {
+                        out[QStringLiteral("ehAccount")] = localObj.value(QStringLiteral("ehAccount"));
+                        out[QStringLiteral("xlecxAccount")] = localObj.value(QStringLiteral("xlecxAccount"));
+                    }
+                    if (catOn(QStringLiteral("searchAndBlockRules"))) {
+                        out[QStringLiteral("quickSearch")] = localObj.value(QStringLiteral("quickSearch"));
+                        out[QStringLiteral("searchHistory")] = localObj.value(QStringLiteral("searchHistory"));
+                        out[QStringLiteral("xlecxRecentSearches")] = localObj.value(QStringLiteral("xlecxRecentSearches"));
+                    }
+                    uploadObj(out);
+                    return;
+                }
+
+                const QJsonObject merged = mergePayloads(self->buildLocalPayload(), remoteObj, cats);
                 self->applyMergedPayload(merged);
                 uploadObj(merged);
             });
