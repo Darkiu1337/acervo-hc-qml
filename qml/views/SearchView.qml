@@ -12,7 +12,70 @@ Item {
 
     property var suggestions: []
     property bool showSuggestions: false
+    property int selectedIndex: 0
+    property bool userNavigated: false
+    property bool applyingSuggestion: false
     property bool showSyntaxGuide: false
+
+    readonly property var activeSuggestion: (showSuggestions && selectedIndex >= 0 && selectedIndex < suggestions.length)
+                                            ? suggestions[selectedIndex]
+                                            : null
+
+    function clearSuggestions() {
+        suggestions = []
+        showSuggestions = false
+        selectedIndex = 0
+        userNavigated = false
+    }
+
+    function refreshSuggestions() {
+        if (applyingSuggestion) return
+        var txt = searchField.text || ""
+        var pos = searchField.cursorPosition
+        if (txt.length >= 1 && pos >= 1) {
+            var list = TagTranslation.autocomplete(txt, 12, pos)
+            suggestions = list
+            selectedIndex = 0
+            userNavigated = false
+            showSuggestions = list.length > 0
+            if (showSuggestions) showSyntaxGuide = false
+        } else {
+            clearSuggestions()
+        }
+    }
+
+    function applySuggestion(item) {
+        if (!item) return
+        blurTimer.stop()
+        applyingSuggestion = true
+        var txt = searchField.text || ""
+        var startIdx = (item.replaceStart !== undefined && item.replaceStart >= 0) ? item.replaceStart : txt.length
+        var endIdx = (item.replaceEnd !== undefined && item.replaceEnd >= startIdx) ? item.replaceEnd : txt.length
+        var before = txt.slice(0, startIdx)
+        var after = txt.slice(endIdx)
+        var isNs = Boolean(item.isNamespace)
+        var suffix = (!isNs && (after.length === 0 || after[0] !== " ")) ? " " : ""
+        var newText = before + item.token + suffix + after
+        var newCursor = before.length + item.token.length + suffix.length
+        searchField.setTextAndCursor(newText, newCursor)
+        searchField.forceInputFocus()
+        applyingSuggestion = false
+        if (isNs) {
+            refreshSuggestions()
+        } else {
+            clearSuggestions()
+        }
+    }
+
+    Timer {
+        id: blurTimer
+        interval: 140
+        onTriggered: {
+            if (!searchField.inputActiveFocus) {
+                searchView.clearSuggestions()
+            }
+        }
+    }
 
     readonly property var ehNamespaces: [
         { ns: "female",    alias: "f",   label: "Feminino",    example: 'female:"sole female$"' },
@@ -32,10 +95,10 @@ Item {
     function insertNamespacePrefix(ns, exclude) {
         var cur = searchField.text || ""
         var sep = (cur.length > 0 && !cur.endsWith(" ")) ? " " : ""
-        searchField.text = cur + sep + (exclude ? "-" : "") + ns + ":"
+        searchField.setTextAndCursor(cur + sep + (exclude ? "-" : "") + ns + ":", (cur + sep + (exclude ? "-" : "") + ns + ":").length)
         searchView.showSyntaxGuide = false
         searchField.forceInputFocus()
-        searchField.moveCursorToEnd()
+        searchView.refreshSuggestions()
     }
 
     function insertRawSnippet(snippet) {
@@ -53,7 +116,7 @@ Item {
     }
 
     function submitCurrent() {
-        showSuggestions = false
+        clearSuggestions()
         showSyntaxGuide = false
         var tab = Browse.searchTabs[Browse.activeSearchTab]
         var cfg = tab ? tab.config : {}
@@ -65,6 +128,7 @@ Item {
         function onSearchTabsChanged() {
             var tab = Browse.searchTabs[Browse.activeSearchTab]
             if (tab && searchField.text !== tab.keyword) {
+                searchView.clearSuggestions()
                 searchField.text = tab.keyword || ""
             }
         }
@@ -147,6 +211,7 @@ Item {
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: {
                                         Browse.activeSearchTab = index
+                                        searchView.clearSuggestions()
                                         searchField.text = modelData.keyword || ""
                                     }
                                 }
@@ -182,15 +247,35 @@ Item {
                     Layout.fillWidth: true
                     leadingIcon: "search"
                     placeholderText: 'Ex: female:"sole female$" artist:nome -l:chinese · ou cole URL de galeria...'
-                    onTextChanged: {
-                        if (text.length >= 1 && !text.endsWith(" ")) {
-                            searchView.suggestions = TagTranslation.autocomplete(text, 12)
-                            searchView.showSuggestions = searchView.suggestions.length > 0
-                        } else {
-                            searchView.suggestions = []
-                            searchView.showSuggestions = false
+                    inlineHint: searchView.activeSuggestion ? (searchView.activeSuggestion.ghostSuffix || "") : ""
+                    inlineHintIsContinuation: searchView.activeSuggestion ? Boolean(searchView.activeSuggestion.ghostIsContinuation) : true
+                    inlineHintBadge: searchView.activeSuggestion ? "Tab" : ""
+                    interceptNavKeys: searchView.showSuggestions && searchView.suggestions.length > 0
+                    interceptEnterKey: searchView.showSuggestions && searchView.userNavigated && searchView.suggestions.length > 0
+                    onTextEditedByUser: searchView.refreshSuggestions()
+                    onCursorMoved: {
+                        if (searchView.showSuggestions && !searchView.applyingSuggestion) {
+                            searchView.refreshSuggestions()
                         }
                     }
+                    onInputActiveFocusChanged: {
+                        if (!inputActiveFocus) blurTimer.restart()
+                        else blurTimer.stop()
+                    }
+                    onTabPressed: searchView.applySuggestion(searchView.activeSuggestion)
+                    onRightAcceptPressed: searchView.applySuggestion(searchView.activeSuggestion)
+                    onUpPressed: {
+                        if (searchView.suggestions.length === 0) return
+                        searchView.userNavigated = true
+                        searchView.selectedIndex = (searchView.selectedIndex - 1 + searchView.suggestions.length) % searchView.suggestions.length
+                    }
+                    onDownPressed: {
+                        if (searchView.suggestions.length === 0) return
+                        searchView.userNavigated = true
+                        searchView.selectedIndex = (searchView.selectedIndex + 1) % searchView.suggestions.length
+                    }
+                    onEscapePressed: searchView.clearSuggestions()
+                    onEnterPressed: searchView.applySuggestion(searchView.activeSuggestion)
                     onAccepted: searchView.submitCurrent()
                 }
 
@@ -398,84 +483,20 @@ Item {
     }
 
     // Tag Autocomplete Popover
-    Rectangle {
+    TagAutocompletePopup {
         visible: searchView.showSuggestions && searchView.suggestions.length > 0
         x: 14
         y: 88
-        width: Math.min(600, parent.width - 28)
-        height: Math.min(320, sugList.contentHeight + 10)
+        width: Math.min(640, parent.width - 28)
+        maxHeight: 344
         z: 50
-        radius: Theme.rMd
-        color: Theme.bgElevated
-        border.width: 1
-        border.color: Theme.accentBorder
-
-        ListView {
-            id: sugList
-            anchors.fill: parent
-            anchors.margins: 5
-            model: searchView.suggestions
-            clip: true
-            spacing: 2
-            delegate: Rectangle {
-                readonly property bool isNs: Boolean(modelData.isNamespace)
-                readonly property color nsTint: Theme.nsColor(modelData.ns)
-                width: sugList.width
-                height: 30
-                radius: Theme.rXs
-                color: sMa.containsMouse ? Theme.activeFill : "transparent"
-
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 10; anchors.rightMargin: 10
-                    spacing: 8
-
-                    Rectangle {
-                        width: 6; height: 6; radius: 3
-                        color: nsTint
-                    }
-                    Text {
-                        text: isNs
-                              ? (modelData.key ? (modelData.ns + ":" + modelData.key) : (modelData.ns + ":"))
-                              : (modelData.ns + ":" + modelData.key)
-                        color: isNs ? nsTint : Theme.fgBright
-                        font.family: Theme.fontMono
-                        font.pixelSize: 12
-                        font.weight: isNs ? Font.DemiBold : Font.Normal
-                    }
-                    Text {
-                        visible: (modelData.translatedKey || "").length > 0
-                        text: modelData.translatedKey
-                        color: Theme.fgMuted
-                        font.pixelSize: 11
-                        Layout.fillWidth: true
-                        elide: Text.ElideRight
-                    }
-                    Text {
-                        visible: (modelData.count || 0) > 0
-                        text: String(modelData.count)
-                        color: Theme.muted
-                        font.family: Theme.fontMono
-                        font.pixelSize: 10
-                    }
-                }
-
-                MouseArea {
-                    id: sMa
-                    anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        var startIdx = (modelData.replaceStart !== undefined && modelData.replaceStart >= 0)
-                                       ? modelData.replaceStart
-                                       : searchField.text.length
-                        var base = searchField.text.slice(0, startIdx)
-                        var suffix = isNs ? "" : " "
-                        searchField.text = base + modelData.token + suffix
-                        searchView.showSuggestions = isNs
-                        searchField.forceInputFocus()
-                        searchField.moveCursorToEnd()
-                    }
-                }
-            }
+        suggestions: searchView.suggestions
+        selectedIndex: searchView.selectedIndex
+        onItemHovered: function(idx) {
+            searchView.selectedIndex = idx
+        }
+        onItemAccepted: function(item) {
+            searchView.applySuggestion(item)
         }
     }
 

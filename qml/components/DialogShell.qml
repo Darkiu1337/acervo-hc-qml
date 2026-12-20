@@ -9,6 +9,7 @@ Item {
     property int dialogWidth: 540
     property int maxDialogHeight: 640
     property bool open: false
+    property bool interceptEscape: false
     default property alias content: bodyCol.data
     signal closed()
 
@@ -21,7 +22,7 @@ Item {
 
     Shortcut {
         sequence: "Escape"
-        enabled: shell.open && !Security.locked
+        enabled: shell.open && !shell.interceptEscape && !Security.locked
         onActivated: { shell.open = false; shell.closed() }
     }
 

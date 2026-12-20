@@ -154,7 +154,7 @@ public:
     // tag & tag_count
     bool replaceAllTags(const QList<TagTranslationRow>& rows);
     QHash<QString, TagTranslationRow> lookupTags(const QList<QPair<QString, QString>>& nsKeys) const;
-    QList<TagTranslationRow> searchTags(const QString& query, int limit = 30) const;
+    QList<TagTranslationRow> searchTags(const QString& query, int limit = 30, const QString& nsFilter = QString()) const;
     int countTags() const;
 
     bool replaceAllTagCounts(const QList<QPair<QString, int>>& rows);

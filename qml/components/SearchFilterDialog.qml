@@ -11,6 +11,75 @@ DialogShell {
 
     title: mode === "client" ? "Filtro Local (Popular / Ranking)" : "Filtros Avançados E-Hentai"
     dialogWidth: 600
+    interceptEscape: showSuggestions && suggestions.length > 0
+
+    property var suggestions: []
+    property bool showSuggestions: false
+    property int selectedIndex: 0
+    property bool userNavigated: false
+    property bool applyingSuggestion: false
+
+    readonly property var activeSuggestion: (dlg.mode === "eh" && showSuggestions && selectedIndex >= 0 && selectedIndex < suggestions.length)
+                                            ? suggestions[selectedIndex]
+                                            : null
+
+    function clearSuggestions() {
+        suggestions = []
+        showSuggestions = false
+        selectedIndex = 0
+        userNavigated = false
+    }
+
+    function refreshSuggestions() {
+        if (dlg.mode !== "eh" || applyingSuggestion) {
+            clearSuggestions()
+            return
+        }
+        var txt = kwField.text || ""
+        var pos = kwField.cursorPosition
+        if (txt.length >= 1 && pos >= 1) {
+            var list = TagTranslation.autocomplete(txt, 10, pos)
+            suggestions = list
+            selectedIndex = 0
+            userNavigated = false
+            showSuggestions = list.length > 0
+        } else {
+            clearSuggestions()
+        }
+    }
+
+    function applySuggestion(item) {
+        if (!item) return
+        kwBlurTimer.stop()
+        applyingSuggestion = true
+        var txt = kwField.text || ""
+        var startIdx = (item.replaceStart !== undefined && item.replaceStart >= 0) ? item.replaceStart : txt.length
+        var endIdx = (item.replaceEnd !== undefined && item.replaceEnd >= startIdx) ? item.replaceEnd : txt.length
+        var before = txt.slice(0, startIdx)
+        var after = txt.slice(endIdx)
+        var isNs = Boolean(item.isNamespace)
+        var suffix = (!isNs && (after.length === 0 || after[0] !== " ")) ? " " : ""
+        var newText = before + item.token + suffix + after
+        var newCursor = before.length + item.token.length + suffix.length
+        kwField.setTextAndCursor(newText, newCursor)
+        kwField.forceInputFocus()
+        applyingSuggestion = false
+        if (isNs) {
+            refreshSuggestions()
+        } else {
+            clearSuggestions()
+        }
+    }
+
+    Timer {
+        id: kwBlurTimer
+        interval: 140
+        onTriggered: {
+            if (!kwField.inputActiveFocus) {
+                dlg.clearSuggestions()
+            }
+        }
+    }
 
     property var catsState: ({
         includeDoujinshi: true, includeManga: true, includeArtistCG: true, includeGameCG: true,
@@ -46,6 +115,7 @@ DialogShell {
         } else {
             clientCats = initialConfig.categories ? initialConfig.categories.slice() : []
         }
+        clearSuggestions()
         open = true
     }
 
@@ -65,6 +135,45 @@ DialogShell {
             Layout.fillWidth: true
             leadingIcon: "search"
             placeholderText: mode === "client" ? "ex: english -males_only" : 'ex: female:"sole female$" artist:"nome$" -l:chinese'
+            inlineHint: dlg.activeSuggestion ? (dlg.activeSuggestion.ghostSuffix || "") : ""
+            inlineHintIsContinuation: dlg.activeSuggestion ? Boolean(dlg.activeSuggestion.ghostIsContinuation) : true
+            inlineHintBadge: dlg.activeSuggestion ? "Tab" : ""
+            interceptNavKeys: dlg.mode === "eh" && dlg.showSuggestions && dlg.suggestions.length > 0
+            interceptEnterKey: dlg.mode === "eh" && dlg.showSuggestions && dlg.userNavigated && dlg.suggestions.length > 0
+            onTextEditedByUser: dlg.refreshSuggestions()
+            onCursorMoved: {
+                if (dlg.showSuggestions && !dlg.applyingSuggestion) {
+                    dlg.refreshSuggestions()
+                }
+            }
+            onInputActiveFocusChanged: {
+                if (!inputActiveFocus) kwBlurTimer.restart()
+                else kwBlurTimer.stop()
+            }
+            onTabPressed: dlg.applySuggestion(dlg.activeSuggestion)
+            onRightAcceptPressed: dlg.applySuggestion(dlg.activeSuggestion)
+            onUpPressed: {
+                if (dlg.suggestions.length === 0) return
+                dlg.userNavigated = true
+                dlg.selectedIndex = (dlg.selectedIndex - 1 + dlg.suggestions.length) % dlg.suggestions.length
+            }
+            onDownPressed: {
+                if (dlg.suggestions.length === 0) return
+                dlg.userNavigated = true
+                dlg.selectedIndex = (dlg.selectedIndex + 1) % dlg.suggestions.length
+            }
+            onEscapePressed: dlg.clearSuggestions()
+            onEnterPressed: dlg.applySuggestion(dlg.activeSuggestion)
+        }
+        TagAutocompletePopup {
+            visible: dlg.mode === "eh" && dlg.showSuggestions && dlg.suggestions.length > 0
+            Layout.fillWidth: true
+            Layout.preferredHeight: implicitHeight
+            maxHeight: 220
+            suggestions: dlg.suggestions
+            selectedIndex: dlg.selectedIndex
+            onItemHovered: function(idx) { dlg.selectedIndex = idx }
+            onItemAccepted: function(item) { dlg.applySuggestion(item) }
         }
         Flow {
             visible: dlg.mode === "eh"
@@ -99,9 +208,10 @@ DialogShell {
                         onClicked: function(mouse) {
                             var cur = kwField.text || ""
                             var sep = (cur.length > 0 && !cur.endsWith(" ")) ? " " : ""
-                            kwField.text = cur + sep + (mouse.button === Qt.RightButton ? "-" : "") + modelData + ":"
+                            var next = cur + sep + (mouse.button === Qt.RightButton ? "-" : "") + modelData + ":"
+                            kwField.setTextAndCursor(next, next.length)
                             kwField.forceInputFocus()
-                            kwField.moveCursorToEnd()
+                            dlg.refreshSuggestions()
                         }
                     }
                 }

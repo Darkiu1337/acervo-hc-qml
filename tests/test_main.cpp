@@ -689,24 +689,75 @@ private slots:
         TagTranslationService svc(&db, nullptr, nullptr);
         svc.load();
 
-        // 1. Namespace prefix suggestion ("-fe" -> "-female:")
+        // 1. Namespace prefix suggestion ("-fe" -> "-female:") + inline ghost continuation
         const auto nsSugs = svc.autocomplete(QStringLiteral("-fe"), 10);
         QVERIFY(!nsSugs.isEmpty());
-        QCOMPARE(nsSugs.first().toMap().value(QStringLiteral("token")).toString(), QStringLiteral("-female:"));
-        QVERIFY(nsSugs.first().toMap().value(QStringLiteral("isNamespace")).toBool());
+        const auto nsFirst = nsSugs.first().toMap();
+        QCOMPARE(nsFirst.value(QStringLiteral("token")).toString(), QStringLiteral("-female:"));
+        QVERIFY(nsFirst.value(QStringLiteral("isNamespace")).toBool());
+        QCOMPARE(nsFirst.value(QStringLiteral("ghostSuffix")).toString(), QStringLiteral("male:"));
+        QVERIFY(nsFirst.value(QStringLiteral("ghostIsContinuation")).toBool());
 
-        // 2. Inline syntax hint right after "f:"
+        // 2. Exact alias ranking ("m" -> male before mixed, "x" -> non-prefix alias hint)
+        const auto mSugs = svc.autocomplete(QStringLiteral("m"), 10);
+        QVERIFY(mSugs.size() >= 2);
+        QCOMPARE(mSugs.first().toMap().value(QStringLiteral("ns")).toString(), QStringLiteral("male"));
+        QCOMPARE(mSugs.first().toMap().value(QStringLiteral("ghostSuffix")).toString(), QStringLiteral("ale:"));
+        const auto xSugs = svc.autocomplete(QStringLiteral("x"), 10);
+        QVERIFY(!xSugs.isEmpty());
+        QCOMPARE(xSugs.first().toMap().value(QStringLiteral("ns")).toString(), QStringLiteral("mixed"));
+        QVERIFY(!xSugs.first().toMap().value(QStringLiteral("ghostIsContinuation")).toBool());
+        QCOMPARE(xSugs.first().toMap().value(QStringLiteral("ghostSuffix")).toString(), QStringLiteral("→ mixed:"));
+
+        // 3. Inline syntax hint right after "f:"
         const auto hintSugs = svc.autocomplete(QStringLiteral("f:"), 10);
         QCOMPARE(hintSugs.size(), 1);
         QCOMPARE(hintSugs.first().toMap().value(QStringLiteral("ns")).toString(), QStringLiteral("female"));
+        QCOMPARE(hintSugs.first().toMap().value(QStringLiteral("ghostSuffix")).toString(), QStringLiteral("\"tag$\""));
 
-        // 3. Alias + quote-aware token parsing ("artist:\"bob\" f:\"sole fem")
+        // 4. Single-char namespace-scoped DB search ("f:s" -> female:"sole female$")
+        const auto oneCharSugs = svc.autocomplete(QStringLiteral("f:s"), 10);
+        QCOMPARE(oneCharSugs.size(), 1);
+        QCOMPARE(oneCharSugs.first().toMap().value(QStringLiteral("token")).toString(), QStringLiteral("female:\"sole female$\""));
+        QCOMPARE(oneCharSugs.first().toMap().value(QStringLiteral("ghostSuffix")).toString(), QStringLiteral("ole female$\""));
+        QVERIFY(oneCharSugs.first().toMap().value(QStringLiteral("ghostIsContinuation")).toBool());
+
+        // 5. Alias + quote-aware token parsing ("artist:\"bob\" f:\"sole fem")
         const QString q = QStringLiteral("artist:\"bob\" f:\"sole fem");
         const auto tagSugs = svc.autocomplete(q, 10);
         QCOMPARE(tagSugs.size(), 1);
         const auto first = tagSugs.first().toMap();
         QCOMPARE(first.value(QStringLiteral("token")).toString(), QStringLiteral("female:\"sole female$\""));
         QCOMPARE(first.value(QStringLiteral("replaceStart")).toInt(), 13);
+        QCOMPARE(first.value(QStringLiteral("replaceEnd")).toInt(), q.size());
+        QCOMPARE(first.value(QStringLiteral("ghostSuffix")).toString(), QStringLiteral("ale$\""));
+
+        // 6. Cursor-aware mid-query completion ("language:english fe artist:bob", cursor after "fe")
+        const QString mid = QStringLiteral("language:english fe artist:bob");
+        const auto midSugs = svc.autocomplete(mid, 10, 19);
+        QVERIFY(!midSugs.isEmpty());
+        QCOMPARE(midSugs.first().toMap().value(QStringLiteral("token")).toString(), QStringLiteral("female:"));
+        QCOMPARE(midSugs.first().toMap().value(QStringLiteral("replaceStart")).toInt(), 17);
+        QCOMPARE(midSugs.first().toMap().value(QStringLiteral("replaceEnd")).toInt(), 19);
+
+        // 7. Built-in fallback hints when DB has no matching rows (language: / reclass:)
+        const auto langSugs = svc.autocomplete(QStringLiteral("l:po"), 10);
+        QVERIFY(!langSugs.isEmpty());
+        QCOMPARE(langSugs.first().toMap().value(QStringLiteral("token")).toString(), QStringLiteral("language:\"portuguese$\""));
+        QCOMPARE(langSugs.first().toMap().value(QStringLiteral("ghostSuffix")).toString(), QStringLiteral("rtuguese$\""));
+        const auto reclassSugs = svc.autocomplete(QStringLiteral("r:ma"), 10);
+        QVERIFY(!reclassSugs.isEmpty());
+        QCOMPARE(reclassSugs.first().toMap().value(QStringLiteral("token")).toString(), QStringLiteral("reclass:\"manga$\""));
+
+        // 8. SQL namespace filter + prefix-first ranking in DatabaseManager::searchTags
+        QVERIFY(db.replaceAllTags({
+            {QStringLiteral("male"), QStringLiteral("alpha male"), QStringLiteral("Masculino"), QString(), QString(), QString(), QString()},
+            {QStringLiteral("female"), QStringLiteral("zz so female"), QStringLiteral("Feminino"), QString(), QString(), QString(), QString()},
+            {QStringLiteral("female"), QStringLiteral("sole female"), QStringLiteral("Feminino"), QString(), QString(), QString(), QString()},
+        }));
+        const auto ranked = db.searchTags(QStringLiteral("so"), 10, QStringLiteral("female"));
+        QCOMPARE(ranked.size(), 2);
+        QCOMPARE(ranked.first().key, QStringLiteral("sole female"));
     }
 };
 

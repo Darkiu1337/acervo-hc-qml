@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(acervo-hc VERSION 2.1.0 LANGUAGES CXX)
+project(acervo-hc VERSION 2.1.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -173,6 +173,7 @@ qt_add_qml_module(acervo-hc
         qml/components/GalleryCardList.qml
         qml/components/GalleryGridView.qml
         qml/components/TagChip.qml
+        qml/components/TagAutocompletePopup.qml
         qml/components/RatingStars.qml
         qml/components/DialogShell.qml
         qml/components/SearchFilterDialog.qml

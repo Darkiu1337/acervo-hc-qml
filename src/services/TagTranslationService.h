@@ -24,7 +24,7 @@ public:
     QString lastTimestamp() const { return m_lastTimestamp; }
 
     void translateTags(QList<GalleryTag>& tags) const;
-    Q_INVOKABLE QVariantList autocomplete(const QString& query, int limit = 25) const;
+    Q_INVOKABLE QVariantList autocomplete(const QString& query, int limit = 25, int cursorPos = -1) const;
     Q_INVOKABLE void updateDatabase();
 
 signals:

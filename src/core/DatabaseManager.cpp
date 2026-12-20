@@ -636,22 +636,83 @@ QHash<QString, TagTranslationRow> DatabaseManager::lookupTags(const QList<QPair<
     return result;
 }
 
-QList<TagTranslationRow> DatabaseManager::searchTags(const QString& query, int limit) const {
+QList<TagTranslationRow> DatabaseManager::searchTags(const QString& query, int limit, const QString& nsFilter) const {
     std::lock_guard lock(m_mutex);
     QList<TagTranslationRow> out;
-    if (!m_db || query.trimmed().isEmpty()) return out;
+    if (!m_db || limit <= 0) return out;
 
-    const QString like = QLatin1Char('%') + query.trimmed() + QLatin1Char('%');
+    const QString trimmed = query.trimmed();
+    const QString trimmedNs = nsFilter.trimmed();
+    if (trimmed.isEmpty() && trimmedNs.isEmpty()) return out;
+
+    auto escapeLike = [](const QString& s) {
+        QString outStr;
+        outStr.reserve(s.size() + 4);
+        for (const QChar ch : s) {
+            if (ch == QLatin1Char('\\') || ch == QLatin1Char('%') || ch == QLatin1Char('_')) {
+                outStr.append(QLatin1Char('\\'));
+            }
+            outStr.append(ch);
+        }
+        return outStr;
+    };
+
+    const QString escaped = escapeLike(trimmed);
+    const QString likeAny = QLatin1Char('%') + escaped + QLatin1Char('%');
+    const QString likePrefix = escaped + QLatin1Char('%');
+
+    const QString transNsCol = m_tagCamel ? QStringLiteral("\"translatedNamespace\"") : QStringLiteral("translated_namespace");
+    const QString tagNameCol = m_tagCamel ? QStringLiteral("\"tagName\"") : QStringLiteral("tag_name");
+    const QString fullTagNameCol = m_tagCamel ? QStringLiteral("\"fullTagName\"") : QStringLiteral("full_tag_name");
+
+    QString sql;
+    if (trimmed.isEmpty()) {
+        sql = QStringLiteral(
+                  "SELECT namespace, _key, %1, %2, %3, intro, links FROM tag "
+                  "WHERE (LOWER(namespace) = LOWER(?) OR LOWER(%1) = LOWER(?)) "
+                  "ORDER BY LENGTH(_key), _key LIMIT ?")
+                  .arg(transNsCol, tagNameCol, fullTagNameCol);
+    } else if (trimmedNs.isEmpty()) {
+        sql = QStringLiteral(
+                  "SELECT namespace, _key, %1, %2, %3, intro, links FROM tag "
+                  "WHERE (_key LIKE ? ESCAPE '\\' OR %2 LIKE ? ESCAPE '\\') "
+                  "ORDER BY CASE "
+                  "  WHEN LOWER(_key) = LOWER(?) THEN 0 "
+                  "  WHEN _key LIKE ? ESCAPE '\\' THEN 1 "
+                  "  WHEN %2 LIKE ? ESCAPE '\\' THEN 2 "
+                  "  ELSE 3 END, LENGTH(_key), _key LIMIT ?")
+                  .arg(transNsCol, tagNameCol, fullTagNameCol);
+    } else {
+        sql = QStringLiteral(
+                  "SELECT namespace, _key, %1, %2, %3, intro, links FROM tag "
+                  "WHERE (LOWER(namespace) = LOWER(?) OR LOWER(%1) = LOWER(?)) "
+                  "AND (_key LIKE ? ESCAPE '\\' OR %2 LIKE ? ESCAPE '\\') "
+                  "ORDER BY CASE "
+                  "  WHEN LOWER(_key) = LOWER(?) THEN 0 "
+                  "  WHEN _key LIKE ? ESCAPE '\\' THEN 1 "
+                  "  WHEN %2 LIKE ? ESCAPE '\\' THEN 2 "
+                  "  ELSE 3 END, LENGTH(_key), _key LIMIT ?")
+                  .arg(transNsCol, tagNameCol, fullTagNameCol);
+    }
+
+    const QByteArray sqlUtf8 = sql.toUtf8();
     StmtGuard g;
-    const char* sql = m_tagCamel
-        ? "SELECT namespace, _key, \"translatedNamespace\", \"tagName\", \"fullTagName\", intro, links "
-          "FROM tag WHERE _key LIKE ? OR \"tagName\" LIKE ? LIMIT ?"
-        : "SELECT namespace, _key, translated_namespace, tag_name, full_tag_name, intro, links "
-          "FROM tag WHERE _key LIKE ? OR tag_name LIKE ? LIMIT ?";
-    if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return out;
-    bindStr(g.stmt, 1, like);
-    bindStr(g.stmt, 2, like);
-    sqlite3_bind_int(g.stmt, 3, limit);
+    if (sqlite3_prepare_v2(m_db, sqlUtf8.constData(), -1, &g.stmt, nullptr) != SQLITE_OK) return out;
+
+    int idx = 1;
+    if (!trimmedNs.isEmpty()) {
+        bindStr(g.stmt, idx++, trimmedNs);
+        bindStr(g.stmt, idx++, trimmedNs);
+    }
+    if (!trimmed.isEmpty()) {
+        bindStr(g.stmt, idx++, likeAny);
+        bindStr(g.stmt, idx++, likeAny);
+        bindStr(g.stmt, idx++, trimmed);
+        bindStr(g.stmt, idx++, likePrefix);
+        bindStr(g.stmt, idx++, likePrefix);
+    }
+    sqlite3_bind_int(g.stmt, idx, limit);
+
     while (sqlite3_step(g.stmt) == SQLITE_ROW) {
         out.append({colText(g.stmt, 0), colText(g.stmt, 1), colText(g.stmt, 2),
                     colText(g.stmt, 3), colText(g.stmt, 4), colText(g.stmt, 5), colText(g.stmt, 6)});
