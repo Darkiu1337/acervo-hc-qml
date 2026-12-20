@@ -1,16 +1,83 @@
 #include "TagTranslationService.h"
 #include "../core/DatabaseManager.h"
+#include "../core/Logger.h"
 #include "../core/SettingsManager.h"
 #include "../network/NetworkClient.h"
 
+#include <QDateTime>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QSet>
 #include <QtConcurrent>
 #include <algorithm>
+#include <zlib.h>
 
 namespace acervo {
+
+namespace {
+
+bool gunzipBytes(const QByteArray& gz, QByteArray& out, int maxOutputBytes = 64 * 1024 * 1024) {
+    if (gz.isEmpty()) return false;
+    z_stream zs{};
+    zs.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(gz.constData()));
+    zs.avail_in = static_cast<uInt>(gz.size());
+    if (inflateInit2(&zs, 16 + MAX_WBITS) != Z_OK) return false;
+
+    out.clear();
+    char buf[65536];
+    int ret = Z_OK;
+    while (ret == Z_OK) {
+        zs.next_out = reinterpret_cast<Bytef*>(buf);
+        zs.avail_out = sizeof(buf);
+        ret = inflate(&zs, 0);
+        const int produced = static_cast<int>(sizeof(buf) - zs.avail_out);
+        if (produced > 0) {
+            if (out.size() + produced > maxOutputBytes) {
+                inflateEnd(&zs);
+                out.clear();
+                return false;
+            }
+            out.append(buf, produced);
+        }
+    }
+    inflateEnd(&zs);
+    return ret == Z_STREAM_END;
+}
+
+struct EhNamespaceDef {
+    const char* ns;
+    const char* alias;
+    const char* label;
+    const char* example;
+};
+
+static constexpr EhNamespaceDef kNamespaces[] = {
+    {"female",    "f",   "Feminino",    "female:\"sole female$\""},
+    {"male",      "m",   "Masculino",   "male:\"sole male$\""},
+    {"mixed",     "x",   "Misto",       "mixed:\"group$\""},
+    {"artist",    "a",   "Artista",     "artist:\"nome$\""},
+    {"group",     "g",   "Grupo",       "group:\"circulo$\""},
+    {"parody",    "p",   "Paródia",     "parody:\"obra$\""},
+    {"character", "c",   "Personagem",  "character:\"nome$\""},
+    {"language",  "l",   "Idioma",      "language:portuguese"},
+    {"other",     "o",   "Outros",      "other:\"full color$\""},
+    {"cosplayer", "cos", "Cosplayer",   "cosplayer:\"nome$\""},
+    {"reclass",   "r",   "Recategoria", "reclass:\"manga$\""},
+    {"uploader",  "",    "Uploader",    "uploader:\"nome\""},
+    {"location",  "",    "Local",       "location:\"nome$\""},
+};
+
+const EhNamespaceDef* findNamespaceDef(const QString& ns) {
+    for (const auto& def : kNamespaces) {
+        if (ns == QLatin1String(def.ns)) return &def;
+    }
+    return nullptr;
+}
+
+} // namespace
 
 TagTranslationService::TagTranslationService(DatabaseManager* db, NetworkClient* net, SettingsManager* settings, QObject* parent)
     : QObject(parent), m_db(db), m_net(net), m_settings(settings) {}
@@ -18,6 +85,7 @@ TagTranslationService::TagTranslationService(DatabaseManager* db, NetworkClient*
 void TagTranslationService::load() {
     if (!m_db) return;
     m_tagCount = m_db->countTags();
+    m_tagCountIndex = m_db->countTagCounts();
     m_lastTimestamp = m_db->getConfig(QStringLiteral("tagTranslationServiceTimestamp")).value_or(QString());
     emit statusChanged();
 }
@@ -44,27 +112,6 @@ QVariantList TagTranslationService::autocomplete(const QString& query, int limit
 
     const int effCursor = (cursorPos >= 0 && cursorPos <= query.size()) ? cursorPos : query.size();
     if (effCursor <= 0) return out;
-
-    struct EhNamespaceDef {
-        const char* ns;
-        const char* alias;
-        const char* label;
-        const char* example;
-    };
-    static constexpr EhNamespaceDef kNamespaces[] = {
-        {"female",    "f",   "Feminino",    "female:\"sole female$\""},
-        {"male",      "m",   "Masculino",   "male:\"sole male$\""},
-        {"mixed",     "x",   "Misto",       "mixed:\"group$\""},
-        {"artist",    "a",   "Artista",     "artist:\"nome$\""},
-        {"group",     "g",   "Grupo",       "group:\"circulo$\""},
-        {"parody",    "p",   "Paródia",     "parody:\"obra$\""},
-        {"character", "c",   "Personagem",  "character:\"nome$\""},
-        {"language",  "l",   "Idioma",      "language:portuguese"},
-        {"other",     "o",   "Outros",      "other:\"full color$\""},
-        {"cosplayer", "cos", "Cosplayer",   "cosplayer:\"nome$\""},
-        {"reclass",   "r",   "Recategoria", "reclass:\"manga$\""},
-        {"uploader",  "",    "Uploader",    "uploader:\"nome\""},
-    };
 
     struct BuiltinTag {
         const char* ns;
@@ -134,15 +181,9 @@ QVariantList TagTranslationService::autocomplete(const QString& query, int limit
     }
     if (token.isEmpty()) return out;
 
-    auto findNamespaceDef = [&](const QString& ns) -> const EhNamespaceDef* {
-        for (const auto& def : kNamespaces) {
-            if (ns == QLatin1String(def.ns)) return &def;
-        }
-        return nullptr;
-    };
-
+    const bool showZh = m_settings && m_settings->enableTagTranslation();
     const int colon = token.indexOf(QLatin1Char(':'));
-    if (colon < 0) {
+    if (colon < 0 && !inQuotes) {
         // Suggest matching E-Hentai/ExHentai category namespaces (even when tag DB isn't downloaded yet)
         struct NsMatch {
             int rank = 99;
@@ -155,6 +196,7 @@ QVariantList TagTranslationService::autocomplete(const QString& query, int limit
         const QString low = token.toLower();
         for (const auto& def : kNamespaces) {
             const QString ns = QString::fromLatin1(def.ns);
+            if (ns == QLatin1String("location") && low.size() < 2) continue; // keep "l" unambiguously -> language
             const QString alias = QString::fromLatin1(def.alias);
             const QString label = QString::fromUtf8(def.label);
             int rank = -1;
@@ -200,11 +242,76 @@ QVariantList TagTranslationService::autocomplete(const QString& query, int limit
         }
     }
 
+    // Helper: query both `tag` and `tag_count`, dedupe, enrich with counts & labels
+    struct TagCandidate {
+        QString ns;
+        QString key;
+        QString translatedNs;
+        QString tagName;
+        int count = 0;
+    };
+
+    auto queryCandidates = [&](const QString& qText, const QString& nsFilter, int maxFetch) -> QList<TagCandidate> {
+        QList<TagCandidate> merged;
+        if (!m_db || qText.isEmpty() || maxFetch <= 0) return merged;
+
+        QHash<QString, int> indexByKey;
+        auto upsert = [&](const QString& ns, const QString& key, const QString& transNs, const QString& tagName, int cnt) {
+            if (ns.isEmpty() || key.isEmpty()) return;
+            const QString fullKey = ns + QLatin1Char(':') + key;
+            const auto it = indexByKey.constFind(fullKey);
+            if (it != indexByKey.constEnd()) {
+                auto& existing = merged[*it];
+                if (existing.count < cnt) existing.count = cnt;
+                if (existing.tagName.isEmpty() && !tagName.isEmpty()) existing.tagName = tagName;
+                if (existing.translatedNs.isEmpty() && !transNs.isEmpty()) existing.translatedNs = transNs;
+                return;
+            }
+            indexByKey.insert(fullKey, static_cast<int>(merged.size()));
+            merged.append({ns, key, transNs, tagName, cnt});
+        };
+
+        // 1. High-coverage gallery count index (~140k categorized EH tags)
+        const auto countRows = m_db->searchTagCounts(qText, maxFetch, nsFilter);
+        for (const auto& p : countRows) {
+            const int sep = p.first.indexOf(QLatin1Char(':'));
+            if (sep <= 0) continue;
+            const QString ns = p.first.left(sep);
+            const QString key = p.first.mid(sep + 1);
+            const EhNamespaceDef* def = findNamespaceDef(ns);
+            upsert(ns, key, def ? QString::fromUtf8(def->label) : ns, QString(), p.second);
+        }
+
+        // 2. EhTagTranslation table (~45k tags with translations + English keys)
+        const auto tagRows = m_db->searchTags(qText, maxFetch, nsFilter);
+        for (const auto& r : tagRows) {
+            upsert(r.ns, r.key, r.translatedNamespace, r.tagName, 0);
+        }
+
+        // Fill in any missing counts for entries found only in `tag`
+        QStringList missingKeys;
+        for (const auto& c : merged) {
+            if (c.count == 0) missingKeys.append(c.ns + QLatin1Char(':') + c.key);
+        }
+        if (!missingKeys.isEmpty()) {
+            const auto counts = m_db->lookupTagCounts(missingKeys);
+            for (auto& c : merged) {
+                if (c.count == 0) {
+                    c.count = counts.value(c.ns + QLatin1Char(':') + c.key, 0);
+                }
+            }
+        }
+        return merged;
+    };
+
     // Resolve short namespace aliases (e.g. f: -> female, a: -> artist, l: -> language)
     QString nsFilter;
     QString searchPart = token;
+    int effectiveReplaceStart = tokenStart;
+    QString effectivePrefix = prefix;
     bool hasLeadingQuote = false;
     bool alreadyExact = false;
+
     if (colon >= 0) {
         nsFilter = token.left(colon).trimmed().toLower();
         for (const auto& def : kNamespaces) {
@@ -231,9 +338,63 @@ QVariantList TagTranslationService::autocomplete(const QString& query, int limit
     const int remaining = qMax(0, limit - static_cast<int>(out.size()));
     if (remaining <= 0) return out;
 
-    QList<TagTranslationRow> rows;
-    if (m_db && ((colon >= 0 && !searchPart.isEmpty()) || (colon < 0 && searchPart.size() >= 2))) {
-        rows = m_db->searchTags(searchPart, remaining * 4, nsFilter);
+    QList<TagCandidate> rows;
+    if (m_db) {
+        if (colon >= 0) {
+            if (!searchPart.isEmpty()) {
+                rows = queryCandidates(searchPart, nsFilter, remaining * 4);
+            }
+        } else if (!inQuotes) {
+            // Collect up to 3 preceding unquoted plain words so multi-word tags like "big ass"
+            // or "english mavis dracula" match their full E-Hentai tag name and replace cleanly.
+            QVector<int> wordStarts;
+            wordStarts.append(tokenStart);
+            int scanPos = tokenStart;
+            for (int w = 0; w < 3 && scanPos > 0; ++w) {
+                int end = scanPos;
+                while (end > 0 && query.at(end - 1).isSpace()) --end;
+                if (end <= 0) break;
+                int start = end;
+                while (start > 0 && !query.at(start - 1).isSpace()) --start;
+                const QString prevWord = query.mid(start, end - start);
+                if (prevWord.contains(QLatin1Char(':')) || prevWord.contains(QLatin1Char('"'))) break;
+                wordStarts.prepend(start);
+                scanPos = start;
+            }
+
+            // Try longest multi-word phrases first (requires exact/prefix match on key for multi-word phrases)
+            for (int i = 0; i < wordStarts.size() - 1; ++i) {
+                const int sIdx = wordStarts.at(i);
+                QString phrase = query.mid(sIdx, tokenEnd - sIdx);
+                QString candPrefix;
+                if (phrase.startsWith(QLatin1Char('-')) || phrase.startsWith(QLatin1Char('~'))) {
+                    candPrefix = phrase.left(1);
+                    phrase = phrase.mid(1);
+                }
+                if (phrase.size() < 2) continue;
+                auto candRows = queryCandidates(phrase, QString(), remaining * 4);
+                // Keep multi-word match only when at least one result starts with or equals the phrase
+                const QString lowPhrase = phrase.toLower();
+                bool strongHit = false;
+                for (const auto& c : candRows) {
+                    if (c.key.toLower().startsWith(lowPhrase)) {
+                        strongHit = true;
+                        break;
+                    }
+                }
+                if (strongHit) {
+                    rows = std::move(candRows);
+                    searchPart = phrase;
+                    effectiveReplaceStart = sIdx;
+                    effectivePrefix = candPrefix;
+                    break;
+                }
+            }
+
+            if (rows.isEmpty() && searchPart.size() >= 2) {
+                rows = queryCandidates(searchPart, QString(), remaining * 4);
+            }
+        }
     }
 
     // If DB returned nothing (e.g. tag database not downloaded yet), provide built-in canonical EH values for language:/reclass:
@@ -247,12 +408,7 @@ QVariantList TagTranslationService::autocomplete(const QString& query, int limit
             const QString label = QString::fromUtf8(bt.label);
             if (lowSearch.isEmpty() || key.startsWith(lowSearch) || label.toLower().startsWith(lowSearch) ||
                 key.contains(lowSearch) || label.toLower().contains(lowSearch)) {
-                TagTranslationRow r;
-                r.ns = QString::fromLatin1(bt.ns);
-                r.key = key;
-                r.translatedNamespace = transNs;
-                r.tagName = label;
-                rows.append(std::move(r));
+                rows.append({QString::fromLatin1(bt.ns), key, transNs, label, 0});
             }
         }
     }
@@ -261,7 +417,7 @@ QVariantList TagTranslationService::autocomplete(const QString& query, int limit
     if (colon >= 0 && rows.isEmpty() && searchPart.size() < 2) {
         if (const EhNamespaceDef* def = findNamespaceDef(nsFilter)) {
             const QString ghostSuffix = hasLeadingQuote ? QStringLiteral("tag$\"") : QStringLiteral("\"tag$\"");
-            const QString targetToken = prefix + nsFilter + QStringLiteral(":\"");
+            const QString targetToken = effectivePrefix + nsFilter + QStringLiteral(":\"");
             out.append(QVariantMap{
                 {QStringLiteral("isNamespace"), true},
                 {QStringLiteral("isHint"), true},
@@ -275,7 +431,7 @@ QVariantList TagTranslationService::autocomplete(const QString& query, int limit
                 {QStringLiteral("token"), targetToken},
                 {QStringLiteral("ghostSuffix"), ghostSuffix},
                 {QStringLiteral("ghostIsContinuation"), true},
-                {QStringLiteral("replaceStart"), tokenStart},
+                {QStringLiteral("replaceStart"), effectiveReplaceStart},
                 {QStringLiteral("replaceEnd"), tokenEnd},
                 {QStringLiteral("count"), 0},
             });
@@ -285,37 +441,33 @@ QVariantList TagTranslationService::autocomplete(const QString& query, int limit
 
     if (rows.isEmpty()) return out;
 
-    QStringList countKeys;
-    if (m_db) {
-        countKeys.reserve(rows.size());
-        for (const auto& r : rows) countKeys.append(r.ns + QLatin1Char(':') + r.key);
-    }
-    const auto counts = m_db ? m_db->lookupTagCounts(countKeys) : QHash<QString, int>{};
-
     const QString lowSearch = searchPart.toLower();
-    auto matchRank = [&lowSearch](const TagTranslationRow& r) {
+    auto matchRank = [&lowSearch](const TagCandidate& r) {
         if (lowSearch.isEmpty()) return 0;
         const QString k = r.key.toLower();
         if (k == lowSearch) return 0;
         if (k.startsWith(lowSearch)) return 1;
-        if (r.tagName.toLower().startsWith(lowSearch)) return 2;
+        if (!r.tagName.isEmpty() && r.tagName.toLower().startsWith(lowSearch)) return 2;
         return 3;
     };
 
-    std::sort(rows.begin(), rows.end(), [&](const TagTranslationRow& a, const TagTranslationRow& b) {
+    std::sort(rows.begin(), rows.end(), [&](const TagCandidate& a, const TagCandidate& b) {
         const int ra = matchRank(a);
         const int rb = matchRank(b);
         if (ra != rb) return ra < rb;
-        const int ca = counts.value(a.ns + QLatin1Char(':') + a.key, 0);
-        const int cb = counts.value(b.ns + QLatin1Char(':') + b.key, 0);
-        if (ca != cb) return ca > cb;
+        if (a.count != b.count) return a.count > b.count;
         if (a.key.size() != b.key.size()) return a.key.size() < b.key.size();
         return a.key < b.key;
     });
 
     for (int i = 0; i < qMin(static_cast<int>(rows.size()), remaining); ++i) {
         const auto& r = rows.at(i);
-        const QString fullToken = prefix + QStringLiteral("%1:\"%2$\"").arg(r.ns, r.key);
+        const QString fullToken = effectivePrefix + QStringLiteral("%1:\"%2$\"").arg(r.ns, r.key);
+        const EhNamespaceDef* def = findNamespaceDef(r.ns);
+        const QString ptLabel = def ? QString::fromUtf8(def->label) : r.ns;
+        // Show Chinese tag translation only when enabled; otherwise show clean category name
+        const QString displayDesc = (showZh && !r.tagName.isEmpty()) ? r.tagName : ptLabel;
+
         bool isCont = false;
         QString ghostSuffix;
         if (colon >= 0 && !nsFilter.isEmpty()) {
@@ -337,32 +489,51 @@ QVariantList TagTranslationService::autocomplete(const QString& query, int limit
             {QStringLiteral("isHint"), false},
             {QStringLiteral("ns"), r.ns},
             {QStringLiteral("key"), r.key},
-            {QStringLiteral("translatedNs"), r.translatedNamespace},
-            {QStringLiteral("translatedKey"), r.tagName},
+            {QStringLiteral("translatedNs"), ptLabel},
+            {QStringLiteral("translatedKey"), displayDesc},
             {QStringLiteral("token"), fullToken},
             {QStringLiteral("ghostSuffix"), ghostSuffix},
             {QStringLiteral("ghostIsContinuation"), isCont},
-            {QStringLiteral("replaceStart"), tokenStart},
+            {QStringLiteral("replaceStart"), effectiveReplaceStart},
             {QStringLiteral("replaceEnd"), tokenEnd},
-            {QStringLiteral("count"), counts.value(r.ns + QLatin1Char(':') + r.key, 0)},
+            {QStringLiteral("count"), r.count},
         });
     }
     return out;
 }
 
+void TagTranslationService::autoEnsureDatabase() {
+    if (!m_net || !m_db) return;
+    if (m_tagCount > 0 && m_tagCountIndex > 0) return;
+    if (m_pendingDownloads > 0) return;
+
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (m_lastAutoAttemptMs > 0 && (now - m_lastAutoAttemptMs) < 60000) return;
+    m_lastAutoAttemptMs = now;
+
+    if (m_tagCount == 0) fetchTranslationsDb();
+    if (m_tagCountIndex == 0) fetchTagCountsDb();
+}
+
 void TagTranslationService::updateDatabase() {
-    if (!m_net || !m_db || m_downloading) return;
-    m_downloading = true;
+    if (!m_net || !m_db || m_pendingDownloads > 0) return;
+    fetchTranslationsDb();
+    fetchTagCountsDb();
+}
+
+void TagTranslationService::fetchTranslationsDb() {
+    if (!m_net || !m_db) return;
+    ++m_pendingDownloads;
     emit statusChanged();
 
     RequestOptions opts;
     opts.timeoutMs = 120000;
-    const QUrl url(QStringLiteral("https://fastly.jsdelivr.net/gh/EhTagTranslation/DatabaseReleases/db.html.json"));
+    const QUrl url(QStringLiteral("https://fastly.jsdelivr.net/gh/EhTagTranslation/DatabaseReleases/db.text.json"));
     m_net->get(url, opts, [this](HttpResponse resp) {
         if (!resp.ok() || resp.body.isEmpty()) {
-            m_downloading = false;
+            m_pendingDownloads = qMax(0, m_pendingDownloads - 1);
             emit statusChanged();
-            emit toastMessage(QStringLiteral("Falha ao baixar banco de tradução de tags"));
+            emit toastMessage(QStringLiteral("Falha ao baixar banco de tags E-Hentai"));
             return;
         }
         const QByteArray payload = resp.body;
@@ -375,7 +546,6 @@ void TagTranslationService::updateDatabase() {
             static const QRegularExpression stripHtml(QStringLiteral(R"(<[^>]+>)"));
             QList<TagTranslationRow> rows;
             const auto dataArr = root.value(QStringLiteral("data")).toArray();
-            // Build namespace translation lookup from "rows" section if present
             QHash<QString, QString> nsTransMap;
             for (const auto& nsVal : dataArr) {
                 const auto nsObj = nsVal.toObject();
@@ -415,11 +585,83 @@ void TagTranslationService::updateDatabase() {
                 if (!ts.isEmpty()) m_db->setConfig(QStringLiteral("tagTranslationServiceTimestamp"), ts);
             }
             QMetaObject::invokeMethod(this, [this, ts, count = static_cast<int>(rows.size())]() {
-                m_downloading = false;
+                m_pendingDownloads = qMax(0, m_pendingDownloads - 1);
                 if (count > 0) {
                     m_tagCount = count;
                     m_lastTimestamp = ts;
-                    emit toastMessage(QStringLiteral("Banco de tags atualizado (%1 tags)").arg(count));
+                    if (m_pendingDownloads == 0) {
+                        emit toastMessage(QStringLiteral("Índice de tags atualizado (%1 tags)").arg(qMax(m_tagCount, m_tagCountIndex)));
+                    }
+                }
+                emit statusChanged();
+            }, Qt::QueuedConnection);
+        });
+    });
+}
+
+void TagTranslationService::fetchTagCountsDb() {
+    if (!m_net || !m_db) return;
+    ++m_pendingDownloads;
+    emit statusChanged();
+
+    RequestOptions opts;
+    opts.timeoutMs = 120000;
+    const QUrl url(QStringLiteral("https://github.com/mokurin000/e-hentai-tag-count/releases/latest/download/tagname_count.csv.gz"));
+    m_net->get(url, opts, [this](HttpResponse resp) {
+        if (!resp.ok() || resp.body.isEmpty()) {
+            m_pendingDownloads = qMax(0, m_pendingDownloads - 1);
+            emit statusChanged();
+            ACERVO_LOG_ERROR("tags", QStringLiteral("Failed to download tagname_count.csv.gz: %1").arg(resp.errorString));
+            return;
+        }
+        const QByteArray payload = resp.body;
+        (void)QtConcurrent::run([this, payload]() {
+            QByteArray csv;
+            if (!gunzipBytes(payload, csv)) {
+                QMetaObject::invokeMethod(this, [this]() {
+                    m_pendingDownloads = qMax(0, m_pendingDownloads - 1);
+                    emit statusChanged();
+                }, Qt::QueuedConnection);
+                return;
+            }
+
+            static const QSet<QString> kAllowedNs = {
+                QStringLiteral("female"), QStringLiteral("male"), QStringLiteral("mixed"),
+                QStringLiteral("artist"), QStringLiteral("group"), QStringLiteral("parody"),
+                QStringLiteral("character"), QStringLiteral("language"), QStringLiteral("other"),
+                QStringLiteral("cosplayer"), QStringLiteral("reclass"), QStringLiteral("uploader"),
+                QStringLiteral("location"),
+            };
+
+            QList<QPair<QString, int>> rows;
+            rows.reserve(145000);
+            const QList<QByteArray> lines = csv.split('\n');
+            for (int i = 1; i < lines.size(); ++i) {
+                QByteArray line = lines.at(i).trimmed();
+                if (line.isEmpty()) continue;
+                const int comma = line.lastIndexOf(',');
+                if (comma <= 0) continue;
+                bool ok = false;
+                const int cnt = line.mid(comma + 1).toInt(&ok);
+                if (!ok || cnt <= 0) continue;
+                const QString tag = QString::fromUtf8(line.left(comma));
+                const int colon = tag.indexOf(QLatin1Char(':'));
+                if (colon <= 0) continue;
+                const QString ns = tag.left(colon).toLower();
+                if (!kAllowedNs.contains(ns)) continue;
+                rows.append({tag, cnt});
+            }
+
+            if (!rows.isEmpty()) {
+                m_db->replaceAllTagCounts(rows);
+            }
+            QMetaObject::invokeMethod(this, [this, count = static_cast<int>(rows.size())]() {
+                m_pendingDownloads = qMax(0, m_pendingDownloads - 1);
+                if (count > 0) {
+                    m_tagCountIndex = count;
+                    if (m_pendingDownloads == 0) {
+                        emit toastMessage(QStringLiteral("Índice de tags atualizado (%1 tags)").arg(qMax(m_tagCount, m_tagCountIndex)));
+                    }
                 }
                 emit statusChanged();
             }, Qt::QueuedConnection);

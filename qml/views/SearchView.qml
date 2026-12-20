@@ -33,6 +33,9 @@ Item {
         var txt = searchField.text || ""
         var pos = searchField.cursorPosition
         if (txt.length >= 1 && pos >= 1) {
+            if (TagTranslation.tagCount === 0 || TagTranslation.tagCountIndex === 0) {
+                TagTranslation.autoEnsureDatabase()
+            }
             var list = TagTranslation.autocomplete(txt, 12, pos)
             suggestions = list
             selectedIndex = 0
@@ -41,6 +44,15 @@ Item {
             if (showSuggestions) showSyntaxGuide = false
         } else {
             clearSuggestions()
+        }
+    }
+
+    Connections {
+        target: TagTranslation
+        function onStatusChanged() {
+            if (searchField.inputActiveFocus && (searchField.text || "").length >= 1 && !searchView.applyingSuggestion) {
+                searchView.refreshSuggestions()
+            }
         }
     }
 
@@ -500,6 +512,28 @@ Item {
         }
     }
 
+    // Subtle status pill while auto-downloading the E-Hentai tag index on first launch
+    Rectangle {
+        visible: TagTranslation.downloading && !searchView.showSuggestions && searchField.inputActiveFocus && (searchField.text || "").length > 0
+        x: 14
+        y: 88
+        height: 28
+        width: dlHintLbl.implicitWidth + 24
+        z: 50
+        radius: Theme.rSm
+        color: Theme.bgElevated
+        border.width: 1
+        border.color: Theme.accentBorder
+        Text {
+            id: dlHintLbl
+            anchors.centerIn: parent
+            text: "Baixando índice de tags E-Hentai/ExHentai..."
+            color: Theme.fgLight
+            font.family: Theme.fontMono
+            font.pixelSize: 10
+        }
+    }
+
     // E-Hentai / ExHentai Tag Syntax Cheat-Sheet Popover
     Rectangle {
         visible: searchView.showSyntaxGuide
@@ -686,9 +720,11 @@ Item {
                     Layout.fillWidth: true
                     spacing: 8
                     Text {
-                        text: TagTranslation.tagCount > 0
-                              ? ("Autocomplete ativo com " + TagTranslation.tagCount + " tags indexadas.")
-                              : "Dica: baixe o banco de tags para autocompletar nomes automaticamente ao digitar."
+                        text: TagTranslation.downloading
+                              ? "Baixando índice automático de tags E-Hentai/ExHentai..."
+                              : (TagTranslation.tagCountIndex > 0 || TagTranslation.tagCount > 0)
+                                ? ("Autocomplete ativo: " + TagTranslation.tagCountIndex + " tags indexadas · " + TagTranslation.tagCount + " traduções.")
+                                : "Baixe o índice de tags para categorizar nomes automaticamente ao digitar."
                         color: Theme.fgMuted
                         font.family: Theme.fontSans
                         font.pixelSize: 11
@@ -696,7 +732,7 @@ Item {
                         Layout.fillWidth: true
                     }
                     AppButton {
-                        visible: TagTranslation.tagCount === 0
+                        visible: TagTranslation.tagCountIndex === 0 || TagTranslation.tagCount === 0
                         compact: true
                         variant: "accent-subtle"
                         iconName: "download"

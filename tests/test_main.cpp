@@ -758,6 +758,39 @@ private slots:
         const auto ranked = db.searchTags(QStringLiteral("so"), 10, QStringLiteral("female"));
         QCOMPARE(ranked.size(), 2);
         QCOMPARE(ranked.first().key, QStringLiteral("sole female"));
+
+        // 9. Multi-word unquoted phrase matching + tag_count ranking ("big ass", "english big ass", "-big ass")
+        QVERIFY(db.replaceAllTagCounts({
+            {QStringLiteral("male:big ass"), 15898},
+            {QStringLiteral("female:big ass"), 348683},
+            {QStringLiteral("character:mavis dracula"), 1543},
+            {QStringLiteral("parody:the incredibles"), 4472},
+        }));
+        const auto bigAss = svc.autocomplete(QStringLiteral("big ass"), 10);
+        QCOMPARE(bigAss.size(), 2);
+        QCOMPARE(bigAss.at(0).toMap().value(QStringLiteral("token")).toString(), QStringLiteral("female:\"big ass$\""));
+        QCOMPARE(bigAss.at(0).toMap().value(QStringLiteral("count")).toInt(), 348683);
+        QCOMPARE(bigAss.at(0).toMap().value(QStringLiteral("replaceStart")).toInt(), 0);
+        QCOMPARE(bigAss.at(0).toMap().value(QStringLiteral("replaceEnd")).toInt(), 7);
+        QCOMPARE(bigAss.at(0).toMap().value(QStringLiteral("translatedKey")).toString(), QStringLiteral("Feminino"));
+        QCOMPARE(bigAss.at(1).toMap().value(QStringLiteral("token")).toString(), QStringLiteral("male:\"big ass$\""));
+
+        const auto engBigAss = svc.autocomplete(QStringLiteral("english big ass"), 10);
+        QVERIFY(!engBigAss.isEmpty());
+        QCOMPARE(engBigAss.first().toMap().value(QStringLiteral("token")).toString(), QStringLiteral("female:\"big ass$\""));
+        QCOMPARE(engBigAss.first().toMap().value(QStringLiteral("replaceStart")).toInt(), 8);
+        QCOMPARE(engBigAss.first().toMap().value(QStringLiteral("replaceEnd")).toInt(), 15);
+
+        const auto negBigAss = svc.autocomplete(QStringLiteral("-big ass"), 10);
+        QVERIFY(!negBigAss.isEmpty());
+        QCOMPARE(negBigAss.first().toMap().value(QStringLiteral("token")).toString(), QStringLiteral("-female:\"big ass$\""));
+        QCOMPARE(negBigAss.first().toMap().value(QStringLiteral("replaceStart")).toInt(), 0);
+        QCOMPARE(negBigAss.first().toMap().value(QStringLiteral("replaceEnd")).toInt(), 8);
+
+        // Matches tags present only in tag_count index (not in translation table)
+        const auto mavis = svc.autocomplete(QStringLiteral("mavis dracula"), 10);
+        QCOMPARE(mavis.size(), 1);
+        QCOMPARE(mavis.first().toMap().value(QStringLiteral("token")).toString(), QStringLiteral("character:\"mavis dracula$\""));
     }
 };
 

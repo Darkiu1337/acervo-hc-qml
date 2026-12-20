@@ -38,6 +38,9 @@ DialogShell {
         var txt = kwField.text || ""
         var pos = kwField.cursorPosition
         if (txt.length >= 1 && pos >= 1) {
+            if (TagTranslation.tagCount === 0 || TagTranslation.tagCountIndex === 0) {
+                TagTranslation.autoEnsureDatabase()
+            }
             var list = TagTranslation.autocomplete(txt, 10, pos)
             suggestions = list
             selectedIndex = 0
@@ -45,6 +48,15 @@ DialogShell {
             showSuggestions = list.length > 0
         } else {
             clearSuggestions()
+        }
+    }
+
+    Connections {
+        target: TagTranslation
+        function onStatusChanged() {
+            if (dlg.open && dlg.mode === "eh" && kwField.inputActiveFocus && (kwField.text || "").length >= 1 && !dlg.applyingSuggestion) {
+                dlg.refreshSuggestions()
+            }
         }
     }
 

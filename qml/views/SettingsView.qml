@@ -447,8 +447,14 @@ Rectangle {
                             Layout.fillWidth: true
                             ColumnLayout {
                                 Layout.fillWidth: true; spacing: 2
-                                Text { text: "Banco de Tags (EhTagTranslation)"; color: Theme.fgBright; font.pixelSize: 13; font.weight: Font.Medium }
-                                Text { text: TagTranslation.tagCount + " tags em cache · habilita autocompletar instantâneo na busca"; color: Theme.fgMuted; font.pixelSize: 11 }
+                                Text { text: "Índice de Tags E-Hentai / ExHentai"; color: Theme.fgBright; font.pixelSize: 13; font.weight: Font.Medium }
+                                Text {
+                                    text: TagTranslation.downloading
+                                          ? "Baixando tags e contagens do E-Hentai..."
+                                          : (TagTranslation.tagCountIndex + " tags com contagem · " + TagTranslation.tagCount + " traduções (EhTagTranslation)")
+                                    color: Theme.fgMuted
+                                    font.pixelSize: 11
+                                }
                             }
                             AppButton {
                                 variant: "secondary"

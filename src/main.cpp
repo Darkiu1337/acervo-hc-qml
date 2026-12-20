@@ -281,6 +281,7 @@ int main(int argc, char* argv[]) {
             appController.fetchEhProfileAndLimit();
         }
         blockRules.refreshBuiltInBlockedUsers();
+        tagTranslation.autoEnsureDatabase();
         neuralUpscale.refreshGpus();
         imageCache.pruneDiskCacheAsync();
         if (!security.isLocked()) appController.checkClipboard();

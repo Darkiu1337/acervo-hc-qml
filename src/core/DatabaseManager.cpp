@@ -776,6 +776,82 @@ QHash<QString, int> DatabaseManager::lookupTagCounts(const QStringList& nsWithKe
     return out;
 }
 
+QList<QPair<QString, int>> DatabaseManager::searchTagCounts(const QString& query, int limit, const QString& nsFilter) const {
+    std::lock_guard lock(m_mutex);
+    QList<QPair<QString, int>> out;
+    if (!m_db || limit <= 0) return out;
+
+    const QString trimmed = query.trimmed();
+    const QString trimmedNs = nsFilter.trimmed().toLower();
+    if (trimmed.isEmpty() && trimmedNs.isEmpty()) return out;
+
+    auto escapeLike = [](const QString& s) {
+        QString r;
+        r.reserve(s.size() + 4);
+        for (const QChar ch : s) {
+            if (ch == QLatin1Char('\\') || ch == QLatin1Char('%') || ch == QLatin1Char('_')) {
+                r.append(QLatin1Char('\\'));
+            }
+            r.append(ch);
+        }
+        return r;
+    };
+
+    const QString col = m_tagCountCamel ? QStringLiteral("\"namespaceWithKey\"") : QStringLiteral("namespace_with_key");
+    const QString escQ = escapeLike(trimmed);
+    const QString escNs = escapeLike(trimmedNs);
+
+    QString sql;
+    if (!trimmedNs.isEmpty() && !trimmed.isEmpty()) {
+        sql = QStringLiteral(
+                  "SELECT %1, count FROM tag_count "
+                  "WHERE %1 LIKE ? ESCAPE '\\' "
+                  "ORDER BY CASE "
+                  "  WHEN LOWER(%1) = LOWER(?) THEN 0 "
+                  "  WHEN %1 LIKE ? ESCAPE '\\' THEN 1 "
+                  "  ELSE 2 END, count DESC, LENGTH(%1) LIMIT ?")
+                  .arg(col);
+    } else if (!trimmedNs.isEmpty()) {
+        sql = QStringLiteral(
+                  "SELECT %1, count FROM tag_count "
+                  "WHERE %1 LIKE ? ESCAPE '\\' "
+                  "ORDER BY count DESC, LENGTH(%1) LIMIT ?")
+                  .arg(col);
+    } else {
+        sql = QStringLiteral(
+                  "SELECT %1, count FROM tag_count "
+                  "WHERE INSTR(%1, ':') > 0 AND SUBSTR(%1, INSTR(%1, ':') + 1) LIKE ? ESCAPE '\\' "
+                  "ORDER BY CASE "
+                  "  WHEN LOWER(SUBSTR(%1, INSTR(%1, ':') + 1)) = LOWER(?) THEN 0 "
+                  "  WHEN SUBSTR(%1, INSTR(%1, ':') + 1) LIKE ? ESCAPE '\\' THEN 1 "
+                  "  ELSE 2 END, count DESC, LENGTH(%1) LIMIT ?")
+                  .arg(col);
+    }
+
+    const QByteArray sqlUtf8 = sql.toUtf8();
+    StmtGuard g;
+    if (sqlite3_prepare_v2(m_db, sqlUtf8.constData(), -1, &g.stmt, nullptr) != SQLITE_OK) return out;
+
+    int idx = 1;
+    if (!trimmedNs.isEmpty() && !trimmed.isEmpty()) {
+        bindStr(g.stmt, idx++, escNs + QStringLiteral(":%") + escQ + QLatin1Char('%'));
+        bindStr(g.stmt, idx++, trimmedNs + QLatin1Char(':') + trimmed);
+        bindStr(g.stmt, idx++, escNs + QLatin1Char(':') + escQ + QLatin1Char('%'));
+    } else if (!trimmedNs.isEmpty()) {
+        bindStr(g.stmt, idx++, escNs + QStringLiteral(":%"));
+    } else {
+        bindStr(g.stmt, idx++, QLatin1Char('%') + escQ + QLatin1Char('%'));
+        bindStr(g.stmt, idx++, trimmed);
+        bindStr(g.stmt, idx++, escQ + QLatin1Char('%'));
+    }
+    sqlite3_bind_int(g.stmt, idx, limit);
+
+    while (sqlite3_step(g.stmt) == SQLITE_ROW) {
+        out.append({colText(g.stmt, 0), sqlite3_column_int(g.stmt, 1)});
+    }
+    return out;
+}
+
 int DatabaseManager::countTagCounts() const {
     std::lock_guard lock(m_mutex);
     if (!m_db) return 0;

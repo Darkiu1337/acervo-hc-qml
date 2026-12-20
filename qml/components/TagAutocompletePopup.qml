@@ -13,6 +13,13 @@ Rectangle {
 
     readonly property int footerHeight: showFooter ? 24 : 0
     implicitHeight: Math.min(maxHeight, sugList.contentHeight + 10 + footerHeight)
+
+    function formatCount(n) {
+        if (!n || n <= 0) return ""
+        if (n >= 1000000) return (n / 1000000).toFixed(1) + "M"
+        if (n >= 1000) return (n / 1000).toFixed(n >= 10000 ? 0 : 1) + "k"
+        return String(n)
+    }
     height: implicitHeight
     radius: Theme.rMd
     color: Theme.bgElevated
@@ -131,7 +138,7 @@ Rectangle {
 
                     Text {
                         visible: (modelData.count || 0) > 0
-                        text: String(modelData.count)
+                        text: popup.formatCount(modelData.count)
                         color: Theme.muted
                         font.family: Theme.fontMono
                         font.pixelSize: 10
@@ -199,9 +206,11 @@ Rectangle {
                 }
 
                 Text {
-                    visible: TagTranslation.tagCount === 0
-                    text: "baixe o banco de tags p/ completar nomes"
-                    color: Theme.muted
+                    visible: TagTranslation.downloading || (TagTranslation.tagCount === 0 && TagTranslation.tagCountIndex === 0)
+                    text: TagTranslation.downloading
+                          ? "baixando índice de tags E-Hentai..."
+                          : "baixe o índice de tags p/ categorizar"
+                    color: TagTranslation.downloading ? Theme.accent : Theme.muted
                     font.family: Theme.fontMono
                     font.pixelSize: 9
                 }

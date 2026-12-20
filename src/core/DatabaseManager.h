@@ -159,6 +159,7 @@ public:
 
     bool replaceAllTagCounts(const QList<QPair<QString, int>>& rows);
     QHash<QString, int> lookupTagCounts(const QStringList& nsWithKeys) const;
+    QList<QPair<QString, int>> searchTagCounts(const QString& query, int limit = 30, const QString& nsFilter = QString()) const;
     int countTagCounts() const;
 
     // dio_cache (HTTP GET cache)
