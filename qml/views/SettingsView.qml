@@ -123,13 +123,13 @@ Rectangle {
                             ColumnLayout {
                                 Layout.fillWidth: true; spacing: 2
                                 Text { text: "Modo de Tema"; color: Theme.fgBright; font.pixelSize: 13; font.weight: Font.Medium; Layout.fillWidth: true }
-                                Text { text: "Tema ativo: " + Theme.themeName + " (sincroniza ao vivo com o Omarchy)"; color: Theme.fgMuted; font.pixelSize: 11; Layout.fillWidth: true; elide: Text.ElideRight }
+                                Text { text: "Tema ativo: " + Theme.themeName + (Settings.themeMode === "omarchy" ? " (sincroniza ao vivo com o Omarchy)" : ""); color: Theme.fgMuted; font.pixelSize: 11; Layout.fillWidth: true; elide: Text.ElideRight }
                             }
                             AppSelect {
                                 Layout.preferredWidth: 220
-                                model: ["Seguir Omarchy (ao vivo)", "Obsidian Escuro", "Paper Claro"]
-                                currentIndex: Settings.themeMode === "dark" ? 1 : (Settings.themeMode === "light" ? 2 : 0)
-                                onActivated: function(i) { Settings.themeMode = (i === 1 ? "dark" : (i === 2 ? "light" : "omarchy")) }
+                                model: ["Acervo Crimson (Escuro)", "Seguir Omarchy (ao vivo)", "Paper Claro"]
+                                currentIndex: Settings.themeMode === "omarchy" ? 1 : (Settings.themeMode === "light" ? 2 : 0)
+                                onActivated: function(i) { Settings.themeMode = (i === 1 ? "omarchy" : (i === 2 ? "light" : "dark")) }
                             }
                         }
                         Divider {}

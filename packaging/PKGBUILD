@@ -1,6 +1,6 @@
 # Maintainer: Darkiu1337 <88014739+Darkiu1337@users.noreply.github.com>
 pkgname=acervo-hc-qml
-pkgver=2.1.2
+pkgver=2.2.0
 pkgrel=1
 pkgdesc="Leitor nativo C++20/Qt6-QML para E-Hentai/ExHentai, Xlecx e nhentai com tema Omarchy ao vivo e upscale neural Vulkan"
 arch=('x86_64')

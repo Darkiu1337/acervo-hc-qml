@@ -339,7 +339,7 @@ private:
     QTimer m_flushTimer;
     unsigned int m_dirtyMask = 0;
 
-    QString m_themeMode = QStringLiteral("omarchy");
+    QString m_themeMode = QStringLiteral("dark");
     QString m_customAccent;
     QString m_locale = QStringLiteral("pt-BR");
     QString m_listMode = QStringLiteral("gridCompact"); // gridCompact, gridDetailed, listCompact, listDetailed

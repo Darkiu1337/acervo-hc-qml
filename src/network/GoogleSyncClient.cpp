@@ -211,11 +211,11 @@ void GoogleSyncClient::startOAuthFlow(const QString& clientId, const QString& cl
                                 const bool okReq = err.isEmpty() && !code.isEmpty() && gotState == state;
                                 const QByteArray html =
                                     okReq
-                                        ? QByteArray("<html><body style='background:#141312;color:#eae6de;font-family:sans-serif;padding:40px;text-align:center'>"
-                                                     "<h2 style='color:#d69a52'>Acervo H&amp;C conectado</h2>"
+                                        ? QByteArray("<html><body style='background:#070707;color:#FAFAFA;font-family:sans-serif;padding:40px;text-align:center'>"
+                                                     "<h2 style='color:#C8323C'>Acervo H&amp;C conectado</h2>"
                                                      "<p>Autorização concluída. Você já pode fechar esta aba e voltar ao aplicativo.</p></body></html>")
-                                        : QByteArray("<html><body style='background:#141312;color:#eae6de;font-family:sans-serif;padding:40px;text-align:center'>"
-                                                     "<h2 style='color:#c76a5a'>Autorização cancelada ou inválida</h2></body></html>");
+                                        : QByteArray("<html><body style='background:#070707;color:#FAFAFA;font-family:sans-serif;padding:40px;text-align:center'>"
+                                                     "<h2 style='color:#C8323C'>Autorização cancelada ou inválida</h2></body></html>");
                                 const QByteArray httpResp =
                                     "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\nContent-Length: " +
                                     QByteArray::number(html.size()) + "\r\n\r\n" + html;

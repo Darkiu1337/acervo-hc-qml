@@ -69,25 +69,25 @@ void OmarchyTheme::setupWatcher() {
 
 void OmarchyTheme::applyBuiltInDark() {
     m_isDark = true;
-    m_background = QColor(QStringLiteral("#141312"));
-    m_darkBackground = QColor(QStringLiteral("#0f0e0d"));
-    m_darkerBackground = QColor(QStringLiteral("#090808"));
-    m_lighterBackground = QColor(QStringLiteral("#211f1d"));
-    m_foreground = QColor(QStringLiteral("#eae6de"));
-    m_darkForeground = QColor(QStringLiteral("#938d85"));
-    m_lightForeground = QColor(QStringLiteral("#d6d1c8"));
-    m_brightForeground = QColor(QStringLiteral("#f5f2ec"));
-    m_accent = QColor(QStringLiteral("#d69a52"));
-    m_selection = QColor(QStringLiteral("#35312b"));
-    m_muted = QColor(QStringLiteral("#7d756d"));
-    m_red = QColor(QStringLiteral("#c76a5a"));
-    m_yellow = QColor(QStringLiteral("#d9ab62"));
-    m_orange = QColor(QStringLiteral("#d1864a"));
-    m_green = QColor(QStringLiteral("#94a172"));
-    m_cyan = QColor(QStringLiteral("#8ba9a1"));
-    m_blue = QColor(QStringLiteral("#8296a8"));
-    m_magenta = QColor(QStringLiteral("#b58d92"));
-    m_brown = QColor(QStringLiteral("#8a6540"));
+    m_background = QColor(QStringLiteral("#070707"));
+    m_darkBackground = QColor(QStringLiteral("#030303"));
+    m_darkerBackground = QColor(QStringLiteral("#030303"));
+    m_lighterBackground = QColor(QStringLiteral("#151515"));
+    m_foreground = QColor(QStringLiteral("#FAFAFA"));
+    m_darkForeground = QColor(QStringLiteral("#8E8E8E"));
+    m_lightForeground = QColor(QStringLiteral("#E0E0E0"));
+    m_brightForeground = QColor(QStringLiteral("#FFFFFF"));
+    m_accent = QColor(QStringLiteral("#C8323C"));
+    m_selection = QColor(QStringLiteral("#1E1E1E"));
+    m_muted = QColor(QStringLiteral("#666666"));
+    m_red = QColor(QStringLiteral("#C8323C"));
+    m_yellow = QColor(QStringLiteral("#FFD600"));
+    m_orange = QColor(QStringLiteral("#FF6D00"));
+    m_green = QColor(QStringLiteral("#00E676"));
+    m_cyan = QColor(QStringLiteral("#00E5FF"));
+    m_blue = QColor(QStringLiteral("#2979FF"));
+    m_magenta = QColor(QStringLiteral("#D500F9"));
+    m_brown = QColor(QStringLiteral("#B85C28"));
 }
 
 void OmarchyTheme::applyBuiltInLight() {
@@ -198,7 +198,7 @@ bool OmarchyTheme::loadFromToml(const QString& path) {
 void OmarchyTheme::reload() {
     if (m_themeMode == QLatin1String("dark")) {
         applyBuiltInDark();
-        m_themeName = QStringLiteral("Acervo Obsidian");
+        m_themeName = QStringLiteral("Acervo Crimson");
         setupWatcher();
     } else if (m_themeMode == QLatin1String("light")) {
         applyBuiltInLight();
@@ -216,7 +216,7 @@ void OmarchyTheme::reload() {
         if (loaded && nameFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
             m_themeName = QString::fromUtf8(nameFile.readAll()).trimmed();
         } else {
-            m_themeName = loaded ? QStringLiteral("Omarchy") : QStringLiteral("Acervo Obsidian");
+            m_themeName = loaded ? QStringLiteral("Omarchy") : QStringLiteral("Acervo Crimson");
         }
         setupWatcher();
     }
@@ -256,16 +256,16 @@ QColor OmarchyTheme::namespaceColor(const QString& ns) const {
 
 QColor OmarchyTheme::favoriteColor(int favIndex) const {
     static const QColor kFavColors[10] = {
-        QColor(QStringLiteral("#938d85")),
-        QColor(QStringLiteral("#e26b5b")),
-        QColor(QStringLiteral("#e5994d")),
-        QColor(QStringLiteral("#e0c252")),
-        QColor(QStringLiteral("#78b86b")),
-        QColor(QStringLiteral("#94d475")),
-        QColor(QStringLiteral("#5bbcd6")),
-        QColor(QStringLiteral("#648ce0")),
-        QColor(QStringLiteral("#9e6ed6")),
-        QColor(QStringLiteral("#d678b8")),
+        QColor(QStringLiteral("#8E8E8E")),
+        QColor(QStringLiteral("#C8323C")),
+        QColor(QStringLiteral("#FF6D00")),
+        QColor(QStringLiteral("#FFD600")),
+        QColor(QStringLiteral("#00E676")),
+        QColor(QStringLiteral("#76FF03")),
+        QColor(QStringLiteral("#00E5FF")),
+        QColor(QStringLiteral("#2979FF")),
+        QColor(QStringLiteral("#D500F9")),
+        QColor(QStringLiteral("#FF007F")),
     };
     if (favIndex >= 0 && favIndex < 10) return kFavColors[favIndex];
     return accent();

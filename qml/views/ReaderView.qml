@@ -337,7 +337,7 @@ FocusScope {
 
     Rectangle {
         anchors.fill: parent
-        color: "#090808"
+        color: Theme.bgDeep
     }
 
     // MODE 1 & 2: SINGLE PAGE / FIT-WIDTH / DOUBLE COLUMN

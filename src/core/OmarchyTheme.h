@@ -90,33 +90,33 @@ private:
     QFileSystemWatcher m_watcher;
     QTimer m_debounceTimer;
 
-    QString m_themeMode = QStringLiteral("omarchy");
-    QString m_themeName = QStringLiteral("omarchy");
+    QString m_themeMode = QStringLiteral("dark");
+    QString m_themeName = QStringLiteral("Acervo Crimson");
     QString m_customAccent;
     bool m_isDark = true;
 
-    QColor m_background{QStringLiteral("#141312")};
-    QColor m_darkBackground{QStringLiteral("#0f0e0d")};
-    QColor m_darkerBackground{QStringLiteral("#090808")};
-    QColor m_lighterBackground{QStringLiteral("#211f1d")};
+    QColor m_background{QStringLiteral("#070707")};
+    QColor m_darkBackground{QStringLiteral("#030303")};
+    QColor m_darkerBackground{QStringLiteral("#030303")};
+    QColor m_lighterBackground{QStringLiteral("#151515")};
 
-    QColor m_foreground{QStringLiteral("#eae6de")};
-    QColor m_darkForeground{QStringLiteral("#938d85")};
-    QColor m_lightForeground{QStringLiteral("#d6d1c8")};
-    QColor m_brightForeground{QStringLiteral("#f5f2ec")};
+    QColor m_foreground{QStringLiteral("#FAFAFA")};
+    QColor m_darkForeground{QStringLiteral("#8E8E8E")};
+    QColor m_lightForeground{QStringLiteral("#E0E0E0")};
+    QColor m_brightForeground{QStringLiteral("#FFFFFF")};
 
-    QColor m_accent{QStringLiteral("#d69a52")};
-    QColor m_selection{QStringLiteral("#35312b")};
-    QColor m_muted{QStringLiteral("#7d756d")};
+    QColor m_accent{QStringLiteral("#C8323C")};
+    QColor m_selection{QStringLiteral("#1E1E1E")};
+    QColor m_muted{QStringLiteral("#666666")};
 
-    QColor m_red{QStringLiteral("#c76a5a")};
-    QColor m_yellow{QStringLiteral("#d9ab62")};
-    QColor m_orange{QStringLiteral("#d1864a")};
-    QColor m_green{QStringLiteral("#94a172")};
-    QColor m_cyan{QStringLiteral("#8ba9a1")};
-    QColor m_blue{QStringLiteral("#8296a8")};
-    QColor m_magenta{QStringLiteral("#b58d92")};
-    QColor m_brown{QStringLiteral("#8a6540")};
+    QColor m_red{QStringLiteral("#C8323C")};
+    QColor m_yellow{QStringLiteral("#FFD600")};
+    QColor m_orange{QStringLiteral("#FF6D00")};
+    QColor m_green{QStringLiteral("#00E676")};
+    QColor m_cyan{QStringLiteral("#00E5FF")};
+    QColor m_blue{QStringLiteral("#2979FF")};
+    QColor m_magenta{QStringLiteral("#D500F9")};
+    QColor m_brown{QStringLiteral("#B85C28")};
 };
 
 } // namespace acervo

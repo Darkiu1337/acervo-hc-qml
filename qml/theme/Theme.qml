@@ -29,8 +29,13 @@ QtObject {
     readonly property color muted: Omarchy.muted
 
     readonly property color accent: Omarchy.accent
-    readonly property color accentHover: Qt.lighter(accent, 1.10)
-    readonly property color accentFg: isDark ? bgDeep : "#ffffff"
+    readonly property color accentHover: Qt.lighter(accent, 1.12)
+    readonly property color accentFg: {
+        var c = accent
+        var f = function(v) { return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4) }
+        var lum = 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
+        return lum > 0.179 ? "#050505" : "#ffffff"
+    }
 
     readonly property color red: Omarchy.red
     readonly property color yellow: Omarchy.yellow
@@ -49,17 +54,17 @@ QtObject {
     readonly property color activeFill: Qt.rgba(fg.r, fg.g, fg.b, isDark ? 0.115 : 0.095)
     readonly property color accentSubtle: Qt.rgba(accent.r, accent.g, accent.b, isDark ? 0.15 : 0.13)
     readonly property color accentBorder: Qt.rgba(accent.r, accent.g, accent.b, 0.55)
-    readonly property color scrim: Qt.rgba(0.03, 0.03, 0.03, 0.72)
+    readonly property color scrim: Qt.rgba(0.0, 0.0, 0.0, 0.78)
 
     // Typography
     readonly property string fontSans: "Liberation Sans, Inter, Noto Sans, sans-serif"
     readonly property string fontMono: "JetBrainsMono Nerd Font, JetBrains Mono, monospace"
 
-    // Balanced radii (modern desktop: crisp, never blobby)
-    readonly property int rXs: 4
-    readonly property int rSm: 6
-    readonly property int rMd: 8
-    readonly property int rLg: 10
+    // Crisp sharp radii (anomalyco-style)
+    readonly property int rXs: 3
+    readonly property int rSm: 4
+    readonly property int rMd: 5
+    readonly property int rLg: 6
     readonly property int rFull: 999
 
     readonly property int spXs: 4
