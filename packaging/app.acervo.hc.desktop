@@ -10,4 +10,4 @@ Keywords=acervo;acervohc;qml;qt6;manga;comics;e-hentai;xlecx;nhentai;
 MimeType=x-scheme-handler/acervo-hc;
 StartupWMClass=app.acervo.hc
 Terminal=false
-X-AppImage-Version=2.2.1
+X-AppImage-Version=2.2.2

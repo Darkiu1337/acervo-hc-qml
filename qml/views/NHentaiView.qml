@@ -24,7 +24,9 @@ Item {
             AppInput {
                 id: nhSearch
                 compact: true
-                Layout.preferredWidth: 310
+                Layout.fillWidth: true
+                Layout.maximumWidth: 310
+                Layout.minimumWidth: 90
                 leadingIcon: "search"
                 text: Browse.nhentaiQuery
                 placeholderText: "Buscar tags, título ou #código (ex: #699178)..."
@@ -39,51 +41,57 @@ Item {
             color: Theme.bgCanvas
             Rectangle { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right; height: 1; color: Theme.borderSubtle }
 
-            RowLayout {
+            Flickable {
                 anchors.fill: parent
                 anchors.leftMargin: 16
                 anchors.rightMargin: 16
-                spacing: 10
+                contentWidth: nhStripRow.implicitWidth
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
 
                 Row {
-                    spacing: 5
-                    Repeater {
-                        model: [
-                            { id: "date", label: "Recentes" },
-                            { id: "popular-today", label: "Popular Hoje" },
-                            { id: "popular-week", label: "Semana" },
-                            { id: "popular", label: "Geral" }
-                        ]
-                        delegate: AppChip {
-                            compact: true
-                            text: modelData.label
-                            active: Browse.nhentaiSort === modelData.id
-                            onClicked: Browse.nhentaiSort = modelData.id
+                    id: nhStripRow
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 10
+
+                    Row {
+                        spacing: 5
+                        Repeater {
+                            model: [
+                                { id: "date", label: "Recentes" },
+                                { id: "popular-today", label: "Popular Hoje" },
+                                { id: "popular-week", label: "Semana" },
+                                { id: "popular", label: "Geral" }
+                            ]
+                            delegate: AppChip {
+                                compact: true
+                                text: modelData.label
+                                active: Browse.nhentaiSort === modelData.id
+                                onClicked: Browse.nhentaiSort = modelData.id
+                            }
+                        }
+                    }
+
+                    Rectangle { width: 1; height: 18; color: Theme.borderNormal; anchors.verticalCenter: parent.verticalCenter }
+
+                    Row {
+                        spacing: 5
+                        Repeater {
+                            model: [
+                                { id: "all", label: "Todos" },
+                                { id: "english", label: "EN" },
+                                { id: "japanese", label: "JP" },
+                                { id: "chinese", label: "ZH" }
+                            ]
+                            delegate: AppChip {
+                                compact: true
+                                text: modelData.label
+                                active: Browse.nhentaiLanguage === modelData.id
+                                onClicked: Browse.nhentaiLanguage = modelData.id
+                            }
                         }
                     }
                 }
-
-                Rectangle { width: 1; height: 18; color: Theme.borderNormal }
-
-                Row {
-                    spacing: 5
-                    Repeater {
-                        model: [
-                            { id: "all", label: "Todos" },
-                            { id: "english", label: "EN" },
-                            { id: "japanese", label: "JP" },
-                            { id: "chinese", label: "ZH" }
-                        ]
-                        delegate: AppChip {
-                            compact: true
-                            text: modelData.label
-                            active: Browse.nhentaiLanguage === modelData.id
-                            onClicked: Browse.nhentaiLanguage = modelData.id
-                        }
-                    }
-                }
-
-                Item { Layout.fillWidth: true }
             }
         }
 

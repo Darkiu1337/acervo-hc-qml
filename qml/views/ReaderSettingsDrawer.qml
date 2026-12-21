@@ -9,7 +9,7 @@ Rectangle {
     property bool open: false
     signal closed()
 
-    width: open ? 356 : 0
+    width: open ? Math.min(356, parent.width) : 0
     visible: width > 0
     color: Theme.bgRail
     z: 35
@@ -53,13 +53,14 @@ Rectangle {
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 4
                     visible: Settings.arrowPanWhenZoomed
-                    Text { text: "Movimento das setas (zoom): " + Settings.arrowPanStepPercent + "% da tela"; color: Theme.fgBright; font.pixelSize: 12 }
+                    Text { text: "Movimento das setas (zoom): " + Settings.arrowPanStepPercent + "% da tela"; color: Theme.fgBright; font.pixelSize: 12; Layout.fillWidth: true; wrapMode: Text.WordWrap }
                     AppSlider { Layout.fillWidth: true; from: 4; to: 40; stepSize: 2; value: Settings.arrowPanStepPercent; onMoved: function(v) { Settings.arrowPanStepPercent = Math.round(v) } }
                 }
 
                 RowLayout {
                     Layout.fillWidth: true
-                    Text { text: "Animação de passada"; color: Theme.fgBright; font.pixelSize: 12; Layout.fillWidth: true }
+                    spacing: 8
+                    Text { text: "Animação de passada"; color: Theme.fgBright; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
                     AppSelect {
                         compact: true; implicitWidth: 148
                         model: ["Deslizar suave", "Deslizar completo", "Esmaecer (Fade)", "Instantâneo"]
@@ -71,7 +72,7 @@ Rectangle {
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 4
                     visible: Settings.pageTurnTransition !== "none"
-                    Text { text: "Velocidade da passada: " + Settings.pageTurnDurationMs + " ms"; color: Theme.fgBright; font.pixelSize: 12 }
+                    Text { text: "Velocidade da passada: " + Settings.pageTurnDurationMs + " ms"; color: Theme.fgBright; font.pixelSize: 12; Layout.fillWidth: true; wrapMode: Text.WordWrap }
                     AppSlider { Layout.fillWidth: true; from: 80; to: 400; stepSize: 20; value: Settings.pageTurnDurationMs; onMoved: function(v) { Settings.pageTurnDurationMs = Math.round(v) } }
                 }
 
@@ -80,7 +81,8 @@ Rectangle {
 
                 RowLayout {
                     Layout.fillWidth: true
-                    Text { text: "Passo de zoom"; color: Theme.fgBright; font.pixelSize: 12; Layout.fillWidth: true }
+                    spacing: 8
+                    Text { text: "Passo de zoom"; color: Theme.fgBright; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
                     AppSelect {
                         compact: true; implicitWidth: 96
                         model: ["5%", "8%", "12%", "20%"]
@@ -91,19 +93,20 @@ Rectangle {
 
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 4
-                    Text { text: "Largura vertical: " + Settings.imageRegionWidthRatio + "%"; color: Theme.fgBright; font.pixelSize: 12 }
+                    Text { text: "Largura vertical: " + Settings.imageRegionWidthRatio + "%"; color: Theme.fgBright; font.pixelSize: 12; Layout.fillWidth: true; wrapMode: Text.WordWrap }
                     AppSlider { Layout.fillWidth: true; from: 35; to: 100; stepSize: 5; value: Settings.imageRegionWidthRatio; onMoved: function(v) { Settings.imageRegionWidthRatio = Math.round(v) } }
                 }
 
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 4
-                    Text { text: "Intervalo Auto-Mode: " + Settings.autoModeInterval.toFixed(1) + "s"; color: Theme.fgBright; font.pixelSize: 12 }
+                    Text { text: "Intervalo Auto-Mode: " + Settings.autoModeInterval.toFixed(1) + "s"; color: Theme.fgBright; font.pixelSize: 12; Layout.fillWidth: true; wrapMode: Text.WordWrap }
                     AppSlider { Layout.fillWidth: true; from: 0.5; to: 15.0; stepSize: 0.5; value: Settings.autoModeInterval; onMoved: function(v) { Settings.autoModeInterval = v } }
                 }
 
                 RowLayout {
                     Layout.fillWidth: true
-                    Text { text: "Zonas de clique"; color: Theme.fgBright; font.pixelSize: 12; Layout.fillWidth: true }
+                    spacing: 8
+                    Text { text: "Zonas de clique"; color: Theme.fgBright; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
                     AppSelect {
                         compact: true; implicitWidth: 160
                         model: ["Clássico", "Vertical"]
@@ -127,7 +130,8 @@ Rectangle {
 
                 RowLayout {
                     Layout.fillWidth: true
-                    Text { text: "Escala"; color: Theme.fgBright; font.pixelSize: 12; Layout.fillWidth: true }
+                    spacing: 8
+                    Text { text: "Escala"; color: Theme.fgBright; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
                     AppSelect {
                         compact: true; implicitWidth: 110
                         model: ["Auto", "2×", "3×", "4×"]

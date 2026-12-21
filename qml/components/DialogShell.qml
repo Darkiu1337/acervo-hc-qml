@@ -96,6 +96,7 @@ Item {
                         font.pixelSize: 14
                         font.weight: Font.Bold
                         Layout.fillWidth: true
+                        elide: Text.ElideRight
                     }
 
                     AppButton {

@@ -115,7 +115,9 @@ Item {
                 AppSelect {
                     visible: Browse.favoriteMode === "eh"
                     compact: true
-                    implicitWidth: 164
+                    Layout.preferredWidth: 164
+                    Layout.minimumWidth: 96
+                    Layout.maximumWidth: 180
                     model: ["Todos os slots"].concat(Settings.favoriteNames)
                     currentIndex: Browse.favoriteSlot + 1
                     onActivated: function(idx) { Browse.favoriteSlot = idx - 1 }

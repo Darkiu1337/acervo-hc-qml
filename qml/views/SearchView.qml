@@ -347,6 +347,8 @@ Item {
                     color: Theme.fgMuted
                     font.family: Theme.fontMono
                     font.pixelSize: 11
+                    elide: Text.ElideRight
+                    Layout.maximumWidth: 140
                 }
             }
         }
@@ -596,6 +598,7 @@ Item {
                         font.pixelSize: 13
                         font.weight: Font.DemiBold
                         Layout.fillWidth: true
+                        elide: Text.ElideRight
                     }
                     AppButton {
                         compact: true

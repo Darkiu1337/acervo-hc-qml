@@ -82,6 +82,7 @@ DialogShell {
                         font.pixelSize: 12
                         font.weight: Font.DemiBold
                         Layout.fillWidth: true
+                        elide: Text.ElideRight
                     }
                     AppButton {
                         visible: Cookies.ehLoggedIn
@@ -101,6 +102,7 @@ DialogShell {
                         font.family: Theme.fontMono
                         font.pixelSize: 11
                         Layout.fillWidth: true
+                        elide: Text.ElideRight
                     }
                     AppButton { text: "Atualizar"; compact: true; onClicked: App.fetchEhProfileAndLimit() }
                     AppButton { text: "Resetar"; compact: true; onClicked: App.resetEhImageLimit() }
@@ -219,6 +221,7 @@ DialogShell {
                     font.pixelSize: 12
                     font.weight: Font.DemiBold
                     Layout.fillWidth: true
+                    elide: Text.ElideRight
                 }
                 AppButton {
                     visible: Cookies.xlecxLoggedIn

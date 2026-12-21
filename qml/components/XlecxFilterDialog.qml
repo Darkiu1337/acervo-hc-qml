@@ -76,6 +76,7 @@ DialogShell {
                 font.pixelSize: 11
                 font.weight: Font.DemiBold
                 Layout.fillWidth: true
+                elide: Text.ElideRight
             }
             Text {
                 text: "+" + dlg.includeTags.length + " / -" + dlg.excludeTags.length

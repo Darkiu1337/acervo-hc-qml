@@ -43,7 +43,9 @@ Rectangle {
             AppInput {
                 id: filterInput
                 compact: true
-                Layout.preferredWidth: 210
+                Layout.fillWidth: true
+                Layout.maximumWidth: 210
+                Layout.minimumWidth: 80
                 leadingIcon: "search"
                 placeholderText: "Filtrar biblioteca..."
                 text: Downloads.searchQuery
@@ -69,17 +71,26 @@ Rectangle {
             color: Theme.bgCanvas
             Rectangle { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right; height: 1; color: Theme.borderSubtle }
 
-            Row {
-                anchors.verticalCenter: parent.verticalCenter
-                anchors.left: parent.left; anchors.leftMargin: 16
-                spacing: 6
-                Repeater {
-                    model: ["All"].concat(Downloads.galleryGroups)
-                    delegate: AppChip {
-                        compact: true
-                        text: modelData === "All" ? "Todos" : modelData
-                        active: (Downloads.selectedGroup || "All") === modelData
-                        onClicked: Downloads.selectedGroup = modelData
+            Flickable {
+                anchors.fill: parent
+                anchors.leftMargin: 16
+                anchors.rightMargin: 16
+                contentWidth: dlGrpRow.implicitWidth
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+
+                Row {
+                    id: dlGrpRow
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 6
+                    Repeater {
+                        model: ["All"].concat(Downloads.galleryGroups)
+                        delegate: AppChip {
+                            compact: true
+                            text: modelData === "All" ? "Todos" : modelData
+                            active: (Downloads.selectedGroup || "All") === modelData
+                            onClicked: Downloads.selectedGroup = modelData
+                        }
                     }
                 }
             }

@@ -49,7 +49,7 @@ Rectangle {
             }
 
             Rectangle {
-                visible: bar.subtitle.length > 0
+                visible: bar.subtitle.length > 0 && bar.width >= 680
                 height: 20
                 width: subLbl.implicitWidth + 12
                 radius: Theme.rXs
@@ -73,6 +73,8 @@ Rectangle {
             id: extraRow
             spacing: 8
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            clip: true
         }
 
         // View mode segmented control (Compact Grid / Detailed Grid / List)

@@ -15,6 +15,7 @@ DialogShell {
             text: "Galerias vistas: " + WatchedProgress.seenCount + "  ·  Marcadores: " + WatchedProgress.bookmarks.length
             color: Theme.fgLight; font.family: Theme.fontMono; font.pixelSize: 12
             Layout.fillWidth: true
+            elide: Text.ElideRight
         }
         AppButton { compact: true; variant: "danger"; iconName: "trash"; text: "Limpar"; onClicked: WatchedProgress.clearAll() }
     }

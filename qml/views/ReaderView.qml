@@ -824,12 +824,13 @@ FocusScope {
             Text {
                 text: Reader.title
                 color: Theme.fgBright; font.pixelSize: 13; font.weight: Font.Medium
-                elide: Text.ElideRight; Layout.fillWidth: true
+                elide: Text.ElideRight; Layout.fillWidth: true; Layout.minimumWidth: 40
             }
 
             AppSelect {
                 compact: true
-                implicitWidth: 184
+                Layout.preferredWidth: topHud.width < 920 ? 140 : 184
+                Layout.minimumWidth: 110
                 model: [
                     Theme.tr("reader.singleLtr"), Theme.tr("reader.singleRtl"),
                     Theme.tr("reader.fitWidthLtr"), Theme.tr("reader.fitWidthRtl"),

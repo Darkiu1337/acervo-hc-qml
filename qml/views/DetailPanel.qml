@@ -177,6 +177,8 @@ Rectangle {
                             color: Theme.accent
                             font.pixelSize: 12
                             font.weight: Font.Medium
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
                             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Detail.searchUploader() }
                         }
 
@@ -419,8 +421,8 @@ Rectangle {
                                 RowLayout {
                                     Layout.fillWidth: true
                                     spacing: 8
-                                    Text { text: modelData.username || "Anônimo"; color: Theme.accent; font.pixelSize: 11; font.weight: Font.DemiBold }
-                                    Text { text: modelData.time || ""; color: Theme.muted; font.family: Theme.fontMono; font.pixelSize: 10; Layout.fillWidth: true }
+                                    Text { text: modelData.username || "Anônimo"; color: Theme.accent; font.pixelSize: 11; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.maximumWidth: 180 }
+                                    Text { text: modelData.time || ""; color: Theme.muted; font.family: Theme.fontMono; font.pixelSize: 10; elide: Text.ElideRight; Layout.fillWidth: true }
                                     Text { text: modelData.score || ""; color: Theme.fgMuted; font.family: Theme.fontMono; font.pixelSize: 10 }
                                     AppIcon {
                                         visible: Cookies.ehLoggedIn

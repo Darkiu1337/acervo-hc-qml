@@ -36,7 +36,9 @@ Item {
             AppInput {
                 id: xSearch
                 compact: true
-                Layout.preferredWidth: 260
+                Layout.fillWidth: true
+                Layout.maximumWidth: 260
+                Layout.minimumWidth: 90
                 leadingIcon: "search"
                 placeholderText: "Buscar no xlecx.one..."
                 onAccepted: Browse.searchXlecx(text)
@@ -59,25 +61,33 @@ Item {
             color: Theme.bgCanvas
             Rectangle { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right; height: 1; color: Theme.borderSubtle }
 
-            Row {
-                anchors.verticalCenter: parent.verticalCenter
-                anchors.left: parent.left
+            Flickable {
+                anchors.fill: parent
                 anchors.leftMargin: 16
-                spacing: 6
+                anchors.rightMargin: 16
+                contentWidth: xSortRow.implicitWidth
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
 
-                Repeater {
-                    model: [
-                        { key: "date", label: "Recentes" },
-                        { key: "editdate", label: "Atualizados" },
-                        { key: "rating", label: "Melhor avaliados" },
-                        { key: "news_read", label: "Mais vistos" },
-                        { key: "comm_num", label: "Mais comentados" }
-                    ]
-                    delegate: AppChip {
-                        compact: true
-                        text: modelData.label
-                        active: (Browse.xlecxFilter.sort || "date") === modelData.key && (Browse.xlecxFilter.keyword || "") === ""
-                        onClicked: { xSearch.text = ""; Browse.setXlecxSort(modelData.key) }
+                Row {
+                    id: xSortRow
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 6
+
+                    Repeater {
+                        model: [
+                            { key: "date", label: "Recentes" },
+                            { key: "editdate", label: "Atualizados" },
+                            { key: "rating", label: "Melhor avaliados" },
+                            { key: "news_read", label: "Mais vistos" },
+                            { key: "comm_num", label: "Mais comentados" }
+                        ]
+                        delegate: AppChip {
+                            compact: true
+                            text: modelData.label
+                            active: (Browse.xlecxFilter.sort || "date") === modelData.key && (Browse.xlecxFilter.keyword || "") === ""
+                            onClicked: { xSearch.text = ""; Browse.setXlecxSort(modelData.key) }
+                        }
                     }
                 }
             }

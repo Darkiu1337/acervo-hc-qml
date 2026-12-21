@@ -199,6 +199,7 @@ Rectangle {
                     font.pixelSize: 11
                     font.weight: Font.DemiBold
                     Layout.fillWidth: true
+                    elide: Text.ElideRight
                     horizontalAlignment: rail.width > 120 ? Text.AlignLeft : Text.AlignHCenter
                 }
             }

@@ -40,10 +40,13 @@ Rectangle {
 
         // Settings Category Sidebar
         Rectangle {
-            Layout.preferredWidth: 238
+            Layout.preferredWidth: settingsView.width < 700 ? 196 : 238
+            Layout.minimumWidth: Layout.preferredWidth
+            Layout.maximumWidth: Layout.preferredWidth
             Layout.fillHeight: true
             color: Theme.bgRail
-            Rectangle { anchors.right: parent.right; anchors.top: parent.top; anchors.bottom: parent.bottom; width: 1; color: Theme.borderSubtle }
+            clip: true
+            Rectangle { anchors.right: parent.right; anchors.top: parent.top; anchors.bottom: parent.bottom; width: 1; color: Theme.borderSubtle; z: 2 }
 
             ColumnLayout {
                 anchors.fill: parent
@@ -55,8 +58,11 @@ Rectangle {
                     color: Theme.fgBright
                     font.pixelSize: 16
                     font.weight: Font.Bold
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
                     Layout.leftMargin: 8
                     Layout.bottomMargin: 10
+                    elide: Text.ElideRight
                 }
 
                 Repeater {
@@ -64,8 +70,10 @@ Rectangle {
                     delegate: Rectangle {
                         readonly property bool active: settingsView.sectionIndex === index
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                         Layout.preferredHeight: 36
                         radius: Theme.rSm
+                        clip: true
                         color: active ? Theme.activeFill : (sMa.containsMouse ? Theme.hoverFill : "transparent")
 
                         Rectangle { visible: active; anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter; width: 3; height: 18; radius: 2; color: Theme.accent }
@@ -80,6 +88,7 @@ Rectangle {
                                 font.weight: active ? Font.DemiBold : Font.Normal
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
+                                Layout.minimumWidth: 0
                             }
                         }
 
@@ -88,13 +97,23 @@ Rectangle {
                 }
 
                 Item { Layout.fillHeight: true }
-                Text { text: "Acervo H&C v" + App.appVersion + " · C++20/Qt6"; color: Theme.muted; font.family: Theme.fontMono; font.pixelSize: 10; Layout.leftMargin: 8 }
+                Text {
+                    text: "Acervo H&C v" + App.appVersion + " · C++20/Qt6"
+                    color: Theme.muted
+                    font.family: Theme.fontMono
+                    font.pixelSize: 10
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.leftMargin: 8
+                    elide: Text.ElideRight
+                }
             }
         }
 
         // Settings Content Area
         Flickable {
             Layout.fillWidth: true
+            Layout.minimumWidth: 0
             Layout.fillHeight: true
             contentWidth: width
             contentHeight: contentPane.implicitHeight + 56
@@ -125,11 +144,11 @@ Rectangle {
                             spacing: 16
                             ColumnLayout {
                                 Layout.fillWidth: true; spacing: 2
-                                Text { text: "Modo de Tema"; color: Theme.fgBright; font.pixelSize: 13; font.weight: Font.Medium; Layout.fillWidth: true }
-                                Text { text: "Tema ativo: " + Theme.themeName + (Settings.themeMode === "omarchy" ? " (sincroniza ao vivo com o Omarchy)" : ""); color: Theme.fgMuted; font.pixelSize: 11; Layout.fillWidth: true; elide: Text.ElideRight }
+                                Text { text: "Modo de Tema"; color: Theme.fgBright; font.pixelSize: 13; font.weight: Font.Medium; Layout.fillWidth: true; elide: Text.ElideRight }
+                                Text { text: "Tema ativo: " + Theme.themeName + (Settings.themeMode === "omarchy" ? " (sincroniza ao vivo com o Omarchy)" : ""); color: Theme.fgMuted; font.pixelSize: 11; Layout.fillWidth: true; wrapMode: Text.WordWrap }
                             }
                             AppSelect {
-                                Layout.preferredWidth: 220
+                                Layout.preferredWidth: Math.min(220, Math.max(150, contentPane.width * 0.42))
                                 model: ["Acervo Crimson (Escuro)", "Seguir Omarchy (ao vivo)", "Paper Claro"]
                                 currentIndex: Settings.themeMode === "omarchy" ? 1 : (Settings.themeMode === "light" ? 2 : 0)
                                 onActivated: function(i) { Settings.themeMode = (i === 1 ? "omarchy" : (i === 2 ? "light" : "dark")) }
@@ -139,9 +158,9 @@ Rectangle {
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 16
-                            Text { text: "Idioma da Interface"; color: Theme.fgBright; font.pixelSize: 13; Layout.fillWidth: true }
+                            Text { text: "Idioma da Interface"; color: Theme.fgBright; font.pixelSize: 13; Layout.fillWidth: true; wrapMode: Text.WordWrap }
                             AppSelect {
-                                Layout.preferredWidth: 220
+                                Layout.preferredWidth: Math.min(220, Math.max(150, contentPane.width * 0.42))
                                 model: ["Português (Brasil)", "English (US)"]
                                 currentIndex: Settings.locale.startsWith("en") ? 1 : 0
                                 onActivated: function(i) { Settings.locale = (i === 1 ? "en-US" : "pt-BR") }
@@ -151,9 +170,9 @@ Rectangle {
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 16
-                            Text { text: "Visualização padrão das galerias"; color: Theme.fgBright; font.pixelSize: 13; Layout.fillWidth: true }
+                            Text { text: "Visualização padrão das galerias"; color: Theme.fgBright; font.pixelSize: 13; Layout.fillWidth: true; wrapMode: Text.WordWrap }
                             AppSelect {
-                                Layout.preferredWidth: 220
+                                Layout.preferredWidth: Math.min(220, Math.max(150, contentPane.width * 0.42))
                                 model: ["Grade compacta", "Grade detalhada", "Lista detalhada"]
                                 currentIndex: Settings.listMode === "gridDetailed" ? 1 : (Settings.listMode === "listDetailed" ? 2 : 0)
                                 onActivated: function(i) { Settings.listMode = ["gridCompact", "gridDetailed", "listDetailed"][i] }
@@ -163,7 +182,7 @@ Rectangle {
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 16
-                            Text { text: "Colunas na grade (0 = automático)"; color: Theme.fgBright; font.pixelSize: 13; Layout.fillWidth: true }
+                            Text { text: "Colunas na grade (0 = automático)"; color: Theme.fgBright; font.pixelSize: 13; Layout.fillWidth: true; wrapMode: Text.WordWrap }
                             AppSpinBox { from: 0; to: 10; value: Settings.gridColumnCount; onValueModified: function(v) { Settings.gridColumnCount = v } }
                         }
                     }
@@ -178,9 +197,10 @@ Rectangle {
                     SettingCard {
                         RowLayout {
                             Layout.fillWidth: true
-                            Text { text: "Modo de leitura padrão"; color: Theme.fgBright; font.pixelSize: 13; Layout.fillWidth: true }
+                            spacing: 12
+                            Text { text: "Modo de leitura padrão"; color: Theme.fgBright; font.pixelSize: 13; Layout.fillWidth: true; wrapMode: Text.WordWrap }
                             AppSelect {
-                                implicitWidth: 220
+                                Layout.preferredWidth: Math.min(220, Math.max(150, contentPane.width * 0.42))
                                 model: [Theme.tr("reader.singleLtr"), Theme.tr("reader.singleRtl"), Theme.tr("reader.fitWidthLtr"), Theme.tr("reader.fitWidthRtl"), Theme.tr("reader.doubleLtr"), Theme.tr("reader.doubleRtl"), Theme.tr("reader.vertical"), Theme.tr("reader.horizontalLtr"), Theme.tr("reader.horizontalRtl")]
                                 currentIndex: Settings.readDirection
                                 onActivated: function(i) { Settings.readDirection = i }
@@ -194,15 +214,15 @@ Rectangle {
                         RowLayout {
                             Layout.fillWidth: true; spacing: 12
                             visible: Settings.arrowPanWhenZoomed
-                            Text { text: "Distância de movimento das setas: " + Settings.arrowPanStepPercent + "% da tela"; color: Theme.fgBright; font.pixelSize: 13; Layout.fillWidth: true }
-                            AppSlider { Layout.preferredWidth: 200; from: 4; to: 40; stepSize: 2; value: Settings.arrowPanStepPercent; onMoved: function(v) { Settings.arrowPanStepPercent = Math.round(v) } }
+                            Text { text: "Distância de movimento das setas: " + Settings.arrowPanStepPercent + "% da tela"; color: Theme.fgBright; font.pixelSize: 13; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+                            AppSlider { Layout.preferredWidth: Math.min(200, Math.max(120, contentPane.width * 0.34)); Layout.minimumWidth: 110; from: 4; to: 40; stepSize: 2; value: Settings.arrowPanStepPercent; onMoved: function(v) { Settings.arrowPanStepPercent = Math.round(v) } }
                         }
                         Divider {}
                         RowLayout {
                             Layout.fillWidth: true; spacing: 12
-                            Text { text: "Animação ao passar página"; color: Theme.fgBright; font.pixelSize: 13; Layout.fillWidth: true }
+                            Text { text: "Animação ao passar página"; color: Theme.fgBright; font.pixelSize: 13; Layout.fillWidth: true; wrapMode: Text.WordWrap }
                             AppSelect {
-                                Layout.preferredWidth: 220
+                                Layout.preferredWidth: Math.min(220, Math.max(150, contentPane.width * 0.42))
                                 model: ["Deslizar suave", "Deslizar completo", "Esmaecer (Fade)", "Instantâneo"]
                                 currentIndex: Math.max(0, ["slideFade", "slide", "fade", "none"].indexOf(Settings.pageTurnTransition))
                                 onActivated: function(i) { Settings.pageTurnTransition = ["slideFade", "slide", "fade", "none"][i] }
@@ -211,19 +231,21 @@ Rectangle {
                         RowLayout {
                             Layout.fillWidth: true; spacing: 12
                             visible: Settings.pageTurnTransition !== "none"
-                            Text { text: "Duração da animação: " + Settings.pageTurnDurationMs + " ms"; color: Theme.fgBright; font.pixelSize: 13; Layout.fillWidth: true }
-                            AppSlider { Layout.preferredWidth: 200; from: 80; to: 400; stepSize: 20; value: Settings.pageTurnDurationMs; onMoved: function(v) { Settings.pageTurnDurationMs = Math.round(v) } }
+                            Text { text: "Duração da animação: " + Settings.pageTurnDurationMs + " ms"; color: Theme.fgBright; font.pixelSize: 13; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+                            AppSlider { Layout.preferredWidth: Math.min(200, Math.max(120, contentPane.width * 0.34)); Layout.minimumWidth: 110; from: 80; to: 400; stepSize: 20; value: Settings.pageTurnDurationMs; onMoved: function(v) { Settings.pageTurnDurationMs = Math.round(v) } }
                         }
                         Divider {}
                         RowLayout {
                             Layout.fillWidth: true
-                            Text { text: "Páginas pré-carregadas à frente"; color: Theme.fgBright; font.pixelSize: 13; Layout.fillWidth: true }
+                            spacing: 12
+                            Text { text: "Páginas pré-carregadas à frente"; color: Theme.fgBright; font.pixelSize: 13; Layout.fillWidth: true; wrapMode: Text.WordWrap }
                             AppSpinBox { from: 1; to: 10; value: Settings.preloadPageCount; onValueModified: function(v) { Settings.preloadPageCount = v } }
                         }
                         RowLayout {
                             Layout.fillWidth: true
-                            Text { text: "Velocidade da roda do mouse: " + Settings.wheelScrollSpeed.toFixed(1) + "×"; color: Theme.fgBright; font.pixelSize: 13; Layout.fillWidth: true }
-                            AppSlider { Layout.preferredWidth: 190; from: 0.4; to: 3.0; stepSize: 0.1; value: Settings.wheelScrollSpeed; onMoved: function(v) { Settings.wheelScrollSpeed = v } }
+                            spacing: 12
+                            Text { text: "Velocidade da roda do mouse: " + Settings.wheelScrollSpeed.toFixed(1) + "×"; color: Theme.fgBright; font.pixelSize: 13; Layout.fillWidth: true; wrapMode: Text.WordWrap }
+                            AppSlider { Layout.preferredWidth: Math.min(190, Math.max(120, contentPane.width * 0.34)); Layout.minimumWidth: 110; from: 0.4; to: 3.0; stepSize: 0.1; value: Settings.wheelScrollSpeed; onMoved: function(v) { Settings.wheelScrollSpeed = v } }
                         }
                     }
 
@@ -272,14 +294,15 @@ Rectangle {
                         Divider {}
                         RowLayout {
                             Layout.fillWidth: true; spacing: 12
-                            Text { text: "GPU Vulkan"; color: Theme.fgBright; font.pixelSize: 13; Layout.fillWidth: true }
+                            Text { text: "GPU Vulkan"; color: Theme.fgBright; font.pixelSize: 13; Layout.fillWidth: true; wrapMode: Text.WordWrap }
                             RowLayout {
                                 spacing: 8
-                                Layout.preferredWidth: 300
-                                Layout.minimumWidth: 300
+                                Layout.preferredWidth: Math.min(300, Math.max(180, contentPane.width * 0.52))
+                                Layout.minimumWidth: 160
                                 Layout.maximumWidth: 300
                                 AppSelect {
                                     Layout.fillWidth: true
+                                    Layout.minimumWidth: 110
                                     model: NeuralUpscale.gpus.map(function(g) { return g.name })
                                     currentIndex: {
                                         for (var i = 0; i < NeuralUpscale.gpus.length; ++i) {
@@ -299,10 +322,10 @@ Rectangle {
                         Divider {}
                         RowLayout {
                             Layout.fillWidth: true; spacing: 12
-                            Text { text: "Escala"; color: Theme.fgBright; font.pixelSize: 13; Layout.fillWidth: true }
+                            Text { text: "Escala"; color: Theme.fgBright; font.pixelSize: 13; Layout.fillWidth: true; wrapMode: Text.WordWrap }
                             AppSelect {
-                                Layout.preferredWidth: 300
-                                Layout.minimumWidth: 300
+                                Layout.preferredWidth: Math.min(300, Math.max(160, contentPane.width * 0.52))
+                                Layout.minimumWidth: 140
                                 Layout.maximumWidth: 300
                                 model: ["Auto (<900px→3×, ≥2400px pula)", "2×", "3×", "4×"]
                                 currentIndex: Math.max(0, [0, 2, 3, 4].indexOf(Settings.neuralUpscaleScale))
@@ -312,13 +335,13 @@ Rectangle {
                         Divider {}
                         RowLayout {
                             Layout.fillWidth: true; spacing: 12
-                            Text { text: "Denoise (Real-CUGAN)"; color: Theme.fgBright; font.pixelSize: 13; Layout.fillWidth: true }
+                            Text { text: "Denoise (Real-CUGAN)"; color: Theme.fgBright; font.pixelSize: 13; Layout.fillWidth: true; wrapMode: Text.WordWrap }
                             AppSpinBox { Layout.preferredWidth: 116; from: -1; to: 3; value: Settings.neuralUpscaleDenoise; onValueModified: function(v) { Settings.neuralUpscaleDenoise = v } }
                         }
                         Divider {}
                         RowLayout {
                             Layout.fillWidth: true; spacing: 12
-                            Text { text: "Pré-carregamento neural (páginas à frente)"; color: Theme.fgBright; font.pixelSize: 13; Layout.fillWidth: true }
+                            Text { text: "Pré-carregamento neural (páginas à frente)"; color: Theme.fgBright; font.pixelSize: 13; Layout.fillWidth: true; wrapMode: Text.WordWrap }
                             AppSpinBox { Layout.preferredWidth: 116; from: 0; to: 8; value: Settings.neuralUpscalePreload; onValueModified: function(v) { Settings.neuralUpscalePreload = v } }
                         }
                     }
@@ -326,8 +349,9 @@ Rectangle {
                     SettingCard {
                         RowLayout {
                             Layout.fillWidth: true
-                            Text { text: "MODELOS NEURAIS (6)"; color: Theme.muted; font.family: Theme.fontMono; font.pixelSize: 10; font.letterSpacing: 1.0; Layout.fillWidth: true }
-                            Text { visible: NeuralUpscale.statusText.length > 0; text: NeuralUpscale.statusText + " (" + Math.round(NeuralUpscale.downloadProgress * 100) + "%)"; color: Theme.accent; font.family: Theme.fontMono; font.pixelSize: 11 }
+                            spacing: 8
+                            Text { text: "MODELOS NEURAIS (6)"; color: Theme.muted; font.family: Theme.fontMono; font.pixelSize: 10; font.letterSpacing: 1.0; Layout.fillWidth: true; elide: Text.ElideRight }
+                            Text { visible: NeuralUpscale.statusText.length > 0; text: NeuralUpscale.statusText + " (" + Math.round(NeuralUpscale.downloadProgress * 100) + "%)"; color: Theme.accent; font.family: Theme.fontMono; font.pixelSize: 11; elide: Text.ElideRight; Layout.maximumWidth: contentPane.width * 0.6 }
                         }
                         Repeater {
                             model: NeuralUpscale.models
@@ -394,7 +418,8 @@ Rectangle {
                         AppInput { Layout.fillWidth: true; text: Settings.downloadPath; onEdited: Settings.downloadPath = text }
                         RowLayout {
                             Layout.fillWidth: true
-                            Text { text: "Downloads paralelos simultâneos"; color: Theme.fgBright; font.pixelSize: 13; Layout.fillWidth: true }
+                            spacing: 12
+                            Text { text: "Downloads paralelos simultâneos"; color: Theme.fgBright; font.pixelSize: 13; Layout.fillWidth: true; wrapMode: Text.WordWrap }
                             AppSpinBox { from: 1; to: 16; value: Settings.downloadConcurrency; onValueModified: function(v) { Settings.downloadConcurrency = v } }
                         }
                         AppToggle { Layout.fillWidth: true; text: "Baixar imagem original por padrão (requer login EH)"; checked: Settings.downloadOriginalByDefault; onToggled: function(c) { Settings.downloadOriginalByDefault = c } }
@@ -431,10 +456,11 @@ Rectangle {
                     SettingCard {
                         RowLayout {
                             Layout.fillWidth: true
+                            spacing: 12
                             ColumnLayout {
                                 Layout.fillWidth: true; spacing: 2
-                                Text { text: "E-Hentai / ExHentai & Xlecx"; color: Theme.fgBright; font.pixelSize: 13; font.weight: Font.Medium }
-                                Text { text: "EH: " + (Cookies.ehLoggedIn ? (Cookies.ehUserName || Cookies.ehMemberId) : "Desconectado") + "  ·  Xlecx: " + (Cookies.xlecxLoggedIn ? (Cookies.xlecxUserName || "Conectado") : "Visitante"); color: Theme.fgMuted; font.pixelSize: 11 }
+                                Text { text: "E-Hentai / ExHentai & Xlecx"; color: Theme.fgBright; font.pixelSize: 13; font.weight: Font.Medium; Layout.fillWidth: true; elide: Text.ElideRight }
+                                Text { text: "EH: " + (Cookies.ehLoggedIn ? (Cookies.ehUserName || Cookies.ehMemberId) : "Desconectado") + "  ·  Xlecx: " + (Cookies.xlecxLoggedIn ? (Cookies.xlecxUserName || "Conectado") : "Visitante"); color: Theme.fgMuted; font.pixelSize: 11; Layout.fillWidth: true; wrapMode: Text.WordWrap }
                             }
                             AppButton { variant: "primary"; iconName: "user"; text: "Gerenciar Contas"; onClicked: settingsView.openAccountDialog() }
                         }
@@ -448,15 +474,18 @@ Rectangle {
                     SettingCard {
                         RowLayout {
                             Layout.fillWidth: true
+                            spacing: 12
                             ColumnLayout {
                                 Layout.fillWidth: true; spacing: 2
-                                Text { text: "Índice de Tags E-Hentai / ExHentai"; color: Theme.fgBright; font.pixelSize: 13; font.weight: Font.Medium }
+                                Text { text: "Índice de Tags E-Hentai / ExHentai"; color: Theme.fgBright; font.pixelSize: 13; font.weight: Font.Medium; Layout.fillWidth: true; elide: Text.ElideRight }
                                 Text {
                                     text: TagTranslation.downloading
                                           ? "Baixando tags e contagens do E-Hentai..."
                                           : (TagTranslation.tagCountIndex + " tags com contagem · " + TagTranslation.tagCount + " traduções (EhTagTranslation)")
                                     color: Theme.fgMuted
                                     font.pixelSize: 11
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WordWrap
                                 }
                             }
                             AppButton {
@@ -494,7 +523,8 @@ Rectangle {
                         Divider {}
                         RowLayout {
                             Layout.fillWidth: true
-                            Text { text: "Cache de imagens em disco: " + App.formatBytes(App.imageCacheBytes); color: Theme.fgLight; font.family: Theme.fontMono; font.pixelSize: 12; Layout.fillWidth: true }
+                            spacing: 12
+                            Text { text: "Cache de imagens em disco: " + App.formatBytes(App.imageCacheBytes); color: Theme.fgLight; font.family: Theme.fontMono; font.pixelSize: 12; Layout.fillWidth: true; wrapMode: Text.WordWrap }
                             AppButton { compact: true; variant: "danger"; iconName: "trash"; text: "Limpar Cache"; onClicked: App.clearImageCache() }
                         }
                     }
@@ -538,7 +568,8 @@ Rectangle {
                             model: BlockRules.rules
                             delegate: RowLayout {
                                 Layout.fillWidth: true
-                                Text { text: (modelData.target === 0 ? "[Galeria]" : "[Comentário]") + " " + modelData.expression; color: Theme.fgBright; font.family: Theme.fontMono; font.pixelSize: 12; Layout.fillWidth: true }
+                                spacing: 8
+                                Text { text: (modelData.target === 0 ? "[Galeria]" : "[Comentário]") + " " + modelData.expression; color: Theme.fgBright; font.family: Theme.fontMono; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
                                 AppButton { compact: true; variant: "danger"; iconName: "trash"; onClicked: BlockRules.removeRuleGroup(modelData.groupId) }
                             }
                         }
@@ -554,10 +585,11 @@ Rectangle {
                     SettingCard {
                         RowLayout {
                             Layout.fillWidth: true
+                            spacing: 12
                             ColumnLayout {
                                 Layout.fillWidth: true; spacing: 3
-                                Text { text: GoogleSync.signedIn ? (GoogleSync.accountName + " (" + GoogleSync.accountEmail + ")") : "Não conectado ao Google Drive"; color: GoogleSync.signedIn ? Theme.green : Theme.fgBright; font.pixelSize: 13; font.weight: Font.DemiBold }
-                                Text { text: "Status: " + GoogleSync.statusText + (GoogleSync.lastSyncTime ? (" · Último sync: " + GoogleSync.lastSyncTime + " (" + App.formatBytes(GoogleSync.backupSizeBytes) + ")") : ""); color: Theme.fgMuted; font.family: Theme.fontMono; font.pixelSize: 11 }
+                                Text { text: GoogleSync.signedIn ? (GoogleSync.accountName + " (" + GoogleSync.accountEmail + ")") : "Não conectado ao Google Drive"; color: GoogleSync.signedIn ? Theme.green : Theme.fgBright; font.pixelSize: 13; font.weight: Font.DemiBold; Layout.fillWidth: true; elide: Text.ElideRight }
+                                Text { text: "Status: " + GoogleSync.statusText + (GoogleSync.lastSyncTime ? (" · Último sync: " + GoogleSync.lastSyncTime + " (" + App.formatBytes(GoogleSync.backupSizeBytes) + ")") : ""); color: Theme.fgMuted; font.family: Theme.fontMono; font.pixelSize: 11; Layout.fillWidth: true; wrapMode: Text.WordWrap }
                                 Text { visible: GoogleSync.lastError.length > 0; text: GoogleSync.lastError; color: Theme.red; font.pixelSize: 11; wrapMode: Text.WordWrap; Layout.fillWidth: true }
                             }
                             AppButton { visible: !GoogleSync.signedIn; variant: "primary"; iconName: "cloud"; text: "Entrar com Google"; onClicked: GoogleSync.signIn() }
@@ -648,6 +680,8 @@ Rectangle {
         font.family: Theme.fontSans
         font.pixelSize: 17
         font.weight: Font.Bold
+        Layout.fillWidth: true
+        wrapMode: Text.WordWrap
     }
 
     component Divider: Rectangle {
