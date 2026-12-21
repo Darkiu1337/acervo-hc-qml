@@ -5,6 +5,7 @@
 #include <QHash>
 #include <QList>
 #include <QObject>
+#include <QRegularExpression>
 #include <QSet>
 #include <QVariantList>
 
@@ -36,9 +37,14 @@ signals:
     void changed();
 
 private:
-    static bool matchValue(const QString& candidate, int pattern, const QString& expression);
-    static bool matchGalleryRule(const Gallery& g, const BlockRuleRow& r);
-    static bool matchCommentRule(const GalleryComment& c, const BlockRuleRow& r);
+    struct CompiledRule {
+        BlockRuleRow row;
+        QRegularExpression regex;
+    };
+
+    static bool matchValue(const QString& candidate, int pattern, const QString& expression, const QRegularExpression& compiledRegex);
+    static bool matchGalleryRule(const Gallery& g, const CompiledRule& r);
+    static bool matchCommentRule(const GalleryComment& c, const CompiledRule& r);
     void loadBuiltInFromJson(const QByteArray& json);
 
     DatabaseManager* m_db = nullptr;
@@ -46,8 +52,8 @@ private:
     NetworkClient* m_net = nullptr;
 
     QList<BlockRuleRow> m_rules;
-    QHash<QString, QList<BlockRuleRow>> m_galleryGroups;
-    QHash<QString, QList<BlockRuleRow>> m_commentGroups;
+    QHash<QString, QList<CompiledRule>> m_galleryGroups;
+    QHash<QString, QList<CompiledRule>> m_commentGroups;
     QSet<QString> m_builtInUserIds;
     QSet<QString> m_builtInUserNames;
 };

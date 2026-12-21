@@ -41,12 +41,19 @@ Rectangle {
             }
 
             AppInput {
+                id: filterInput
                 compact: true
                 Layout.preferredWidth: 210
                 leadingIcon: "search"
                 placeholderText: "Filtrar biblioteca..."
                 text: Downloads.searchQuery
-                onTextChanged: Downloads.searchQuery = text
+                onTextChanged: filterDebounce.restart()
+            }
+
+            Timer {
+                id: filterDebounce
+                interval: 180
+                onTriggered: Downloads.searchQuery = filterInput.text
             }
 
             AppButton { visible: dlView.subTab === 0; compact: true; iconName: "pause"; text: "Pausar"; onClicked: Downloads.pauseAllGalleries() }

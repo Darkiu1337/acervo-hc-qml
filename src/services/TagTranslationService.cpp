@@ -9,6 +9,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QSet>
 #include <QtConcurrent>
@@ -102,6 +103,33 @@ void TagTranslationService::translateTags(QList<GalleryTag>& tags) const {
             t.translatedNs = it->translatedNamespace;
             t.translatedKey = it->tagName;
             t.intro = it->intro;
+        }
+    }
+}
+
+void TagTranslationService::translateGalleries(QList<Gallery>& galleries) const {
+    if (!m_db || !m_settings || !m_settings->enableTagTranslation() || m_tagCount == 0 || galleries.isEmpty()) return;
+    QList<QPair<QString, QString>> keys;
+    QSet<QString> seen;
+    for (const auto& g : galleries) {
+        for (const auto& t : g.tags) {
+            const QString k = t.ns + QStringLiteral("::") + t.key;
+            if (!seen.contains(k)) {
+                seen.insert(k);
+                keys.append({t.ns, t.key});
+            }
+        }
+    }
+    if (keys.isEmpty()) return;
+    const auto found = m_db->lookupTags(keys);
+    for (auto& g : galleries) {
+        for (auto& t : g.tags) {
+            const auto it = found.constFind(t.ns + QStringLiteral("::") + t.key);
+            if (it != found.constEnd()) {
+                t.translatedNs = it->translatedNamespace;
+                t.translatedKey = it->tagName;
+                t.intro = it->intro;
+            }
         }
     }
 }
@@ -500,6 +528,24 @@ QVariantList TagTranslationService::autocomplete(const QString& query, int limit
         });
     }
     return out;
+}
+
+void TagTranslationService::requestAutocomplete(const QString& query, int limit, int cursorPos, const QString& requestTag) {
+    const quint64 gen = ++m_acGeneration;
+    if (query.isEmpty() || limit <= 0) {
+        emit autocompleteReady(requestTag, query, cursorPos, QVariantList{});
+        return;
+    }
+    QPointer<TagTranslationService> self(this);
+    (void)QtConcurrent::run([self, gen, query, limit, cursorPos, requestTag]() {
+        if (!self || self->m_acGeneration.load() != gen) return;
+        const QVariantList results = self->autocomplete(query, limit, cursorPos);
+        if (!self || self->m_acGeneration.load() != gen) return;
+        QMetaObject::invokeMethod(self, [self, gen, requestTag, query, cursorPos, results]() {
+            if (!self || self->m_acGeneration.load() != gen) return;
+            emit self->autocompleteReady(requestTag, query, cursorPos, results);
+        }, Qt::QueuedConnection);
+    });
 }
 
 void TagTranslationService::autoEnsureDatabase() {

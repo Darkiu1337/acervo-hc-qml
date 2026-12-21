@@ -178,7 +178,15 @@ QVariantList NeuralUpscaleService::modelsVariant() const {
     return out;
 }
 
+void NeuralUpscaleService::invalidatePathCaches() {
+    m_cachedEnginePaths.clear();
+    m_cachedModelDirs.clear();
+}
+
 QString NeuralUpscaleService::findEngineExecutable(const QString& engine) const {
+    const auto cached = m_cachedEnginePaths.constFind(engine);
+    if (cached != m_cachedEnginePaths.constEnd()) return cached.value();
+
     const QString binName = (engine == QLatin1String("realcugan"))
                                 ? QStringLiteral("realcugan-ncnn-vulkan")
                                 : QStringLiteral("upscayl-bin");
@@ -192,36 +200,46 @@ QString NeuralUpscaleService::findEngineExecutable(const QString& engine) const 
         QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("neural_models")),
     };
 
+    QString found;
     for (const QString& root : roots) {
         const QString base = QDir(root).filePath(subDir);
         if (!QDir(base).exists()) continue;
         QDirIterator it(base, {binName}, QDir::Files, QDirIterator::Subdirectories);
-        if (it.hasNext()) return it.next();
+        if (it.hasNext()) {
+            found = it.next();
+            break;
+        }
     }
-    return {};
+    m_cachedEnginePaths.insert(engine, found);
+    return found;
 }
 
 QString NeuralUpscaleService::findModelDirectory(int modelIndex) const {
+    const auto cached = m_cachedModelDirs.constFind(modelIndex);
+    if (cached != m_cachedModelDirs.constEnd()) return cached.value();
+
     const auto models = allModels();
     if (modelIndex < 0 || modelIndex >= models.size()) return {};
     const auto& spec = models.at(modelIndex);
 
+    QString found;
     if (spec.engine == QLatin1String("realcugan")) {
         const QString exe = findEngineExecutable(QStringLiteral("realcugan"));
-        if (exe.isEmpty()) return {};
-        const QString dir = QDir(QFileInfo(exe).absolutePath()).filePath(spec.folderName);
-        if (QDir(dir).exists() && !QDir(dir).entryList({QStringLiteral("*.param")}, QDir::Files).isEmpty()) {
-            return dir;
+        if (!exe.isEmpty()) {
+            const QString dir = QDir(QFileInfo(exe).absolutePath()).filePath(spec.folderName);
+            if (QDir(dir).exists() && !QDir(dir).entryList({QStringLiteral("*.param")}, QDir::Files).isEmpty()) {
+                found = dir;
+            }
         }
-        return {};
+    } else {
+        const QString dir = QDir(AppPaths::instance().neuralModelsDir())
+                                .filePath(QStringLiteral("upscayl-models/") + spec.folderName);
+        if (QDir(dir).exists() && !QDir(dir).entryList({QStringLiteral("*.param")}, QDir::Files).isEmpty()) {
+            found = dir;
+        }
     }
-
-    const QString dir = QDir(AppPaths::instance().neuralModelsDir())
-                            .filePath(QStringLiteral("upscayl-models/") + spec.folderName);
-    if (QDir(dir).exists() && !QDir(dir).entryList({QStringLiteral("*.param")}, QDir::Files).isEmpty()) {
-        return dir;
-    }
-    return {};
+    m_cachedModelDirs.insert(modelIndex, found);
+    return found;
 }
 
 bool NeuralUpscaleService::isModelInstalled(int modelIndex) const {
@@ -298,6 +316,7 @@ void NeuralUpscaleService::downloadModel(int modelIndex) {
     emit stateChanged();
 
     auto finish = [this, spec](bool ok, const QString& err) {
+        invalidatePathCaches();
         m_downloadingModelIndex = -1;
         m_downloadProgress = 0.0;
         m_statusText.clear();
@@ -378,6 +397,7 @@ void NeuralUpscaleService::deleteModel(int modelIndex) {
         const QString dir = QDir(AppPaths::instance().neuralModelsDir()).filePath(QStringLiteral("20220728"));
         QDir(dir).removeRecursively();
     }
+    invalidatePathCaches();
     emit stateChanged();
 }
 
@@ -490,47 +510,54 @@ void NeuralUpscaleService::enqueuePage(int generation, int pageIndex, const QStr
     const int modelIdx = m_settings->neuralUpscaleModel();
     if (!isModelInstalled(modelIdx)) return;
 
-    int w = 0, h = 0;
-    if (!localInputPath.isEmpty() && QFile::exists(localInputPath)) {
-        QImageReader reader(localInputPath);
-        reader.setDecideFormatFromContent(true);
-        if (reader.imageCount() > 1) return; // Skip animated GIF/WebP
-        const QSize sz = reader.size();
-        w = sz.width();
-        h = sz.height();
+    auto finishEnqueue = [this, generation, pageIndex, sourceKey, localInputPath, fallbackImage, modelIdx, onReady = std::move(onReady)](int w, int h) mutable {
+        if (generation != m_generation || !m_settings || w <= 0 || h <= 0) return;
+
+        const QString cached = cachedUpscaledPath(sourceKey, w, h);
+        if (!cached.isEmpty()) {
+            if (onReady) onReady(cached);
+            return;
+        }
+
+        const int scale = computeEffectiveScale(modelIdx, m_settings->neuralUpscaleScale(), w, h);
+        if (scale < 2) return;
+
+        for (const auto& j : m_queue) {
+            if (j.generation == generation && j.pageIndex == pageIndex && j.sourceKey == sourceKey) return;
+        }
+
+        Job job;
+        job.generation = generation;
+        job.pageIndex = pageIndex;
+        job.sourceKey = sourceKey;
+        job.inputPath = localInputPath;
+        job.fallbackImage = fallbackImage;
+        job.width = w;
+        job.height = h;
+        job.onReady = std::move(onReady);
+        m_queue.append(std::move(job));
+
+        if (!m_runningProcess && !m_breatherTimer.isActive()) {
+            pumpJobs();
+        }
+    };
+
+    if (!localInputPath.isEmpty()) {
+        QPointer<NeuralUpscaleService> self(this);
+        (void)QtConcurrent::run([self, generation, localInputPath, finishEnqueue = std::move(finishEnqueue)]() mutable {
+            if (!self || !QFile::exists(localInputPath)) return;
+            QImageReader reader(localInputPath);
+            reader.setDecideFormatFromContent(true);
+            if (reader.imageCount() > 1) return; // Skip animated GIF/WebP
+            const QSize sz = reader.size();
+            if (!sz.isValid() || !self) return;
+            QMetaObject::invokeMethod(self, [self, generation, sz, finishEnqueue = std::move(finishEnqueue)]() mutable {
+                if (!self || self->m_generation != generation) return;
+                finishEnqueue(sz.width(), sz.height());
+            }, Qt::QueuedConnection);
+        });
     } else if (!fallbackImage.isNull()) {
-        w = fallbackImage.width();
-        h = fallbackImage.height();
-    }
-    if (w <= 0 || h <= 0) return;
-
-    const QString cached = cachedUpscaledPath(sourceKey, w, h);
-    if (!cached.isEmpty()) {
-        if (onReady) onReady(cached);
-        return;
-    }
-
-    const int scale = computeEffectiveScale(modelIdx, m_settings->neuralUpscaleScale(), w, h);
-    if (scale < 2) return;
-
-    // Avoid duplicate enqueue
-    for (const auto& j : m_queue) {
-        if (j.generation == generation && j.pageIndex == pageIndex && j.sourceKey == sourceKey) return;
-    }
-
-    Job job;
-    job.generation = generation;
-    job.pageIndex = pageIndex;
-    job.sourceKey = sourceKey;
-    job.inputPath = localInputPath;
-    job.fallbackImage = fallbackImage;
-    job.width = w;
-    job.height = h;
-    job.onReady = std::move(onReady);
-    m_queue.append(std::move(job));
-
-    if (!m_runningProcess && !m_breatherTimer.isActive()) {
-        pumpJobs();
+        finishEnqueue(fallbackImage.width(), fallbackImage.height());
     }
 }
 
@@ -710,18 +737,25 @@ void NeuralUpscaleService::startJob(const Job& job) {
 }
 
 void NeuralUpscaleService::pruneDiskCache() {
-    QDir dir(AppPaths::instance().neuralUpscaleCacheDir());
-    if (!dir.exists()) return;
-    QFileInfoList files = dir.entryInfoList({QStringLiteral("*.png")}, QDir::Files, QDir::Time | QDir::Reversed);
-    qint64 total = 0;
-    for (const auto& fi : files) total += fi.size();
-    constexpr qint64 kCap = 4LL * 1024 * 1024 * 1024;
-    int i = 0;
-    while (total > kCap && i < files.size()) {
-        total -= files[i].size();
-        QFile::remove(files[i].absoluteFilePath());
-        ++i;
-    }
+    if (m_pruning.exchange(true)) return;
+    const QString cacheDir = AppPaths::instance().neuralUpscaleCacheDir();
+    QPointer<NeuralUpscaleService> self(this);
+    (void)QtConcurrent::run([self, cacheDir]() {
+        QDir dir(cacheDir);
+        if (dir.exists()) {
+            QFileInfoList files = dir.entryInfoList({QStringLiteral("*.png")}, QDir::Files, QDir::Time | QDir::Reversed);
+            qint64 total = 0;
+            for (const auto& fi : files) total += fi.size();
+            constexpr qint64 kCap = 4LL * 1024 * 1024 * 1024;
+            int i = 0;
+            while (total > kCap && i < files.size()) {
+                total -= files[i].size();
+                QFile::remove(files[i].absoluteFilePath());
+                ++i;
+            }
+        }
+        if (self) self->m_pruning.store(false);
+    });
 }
 
 } // namespace acervo

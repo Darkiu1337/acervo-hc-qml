@@ -185,9 +185,10 @@ Rectangle {
                             spacing: 8
                             Rectangle {
                                 visible: (d.category || "").length > 0
+                                readonly property color catTint: Theme.catColor(d.category)
                                 height: 22; width: cTxt.implicitWidth + 14; radius: Theme.rXs
-                                color: Qt.rgba(Theme.catColor(d.category).r, Theme.catColor(d.category).g, Theme.catColor(d.category).b, 0.18)
-                                border.width: 1; border.color: Qt.rgba(Theme.catColor(d.category).r, Theme.catColor(d.category).g, Theme.catColor(d.category).b, 0.5)
+                                color: Qt.rgba(catTint.r, catTint.g, catTint.b, 0.18)
+                                border.width: 1; border.color: Qt.rgba(catTint.r, catTint.g, catTint.b, 0.5)
                                 Text { id: cTxt; anchors.centerIn: parent; text: d.category || ""; color: Theme.fgBright; font.pixelSize: 11; font.weight: Font.DemiBold }
                             }
                             Text { visible: (d.language || "").length > 0; text: d.language; color: Theme.fgLight; font.family: Theme.fontMono; font.pixelSize: 11; height: 22; verticalAlignment: Text.AlignVCenter }

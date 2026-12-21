@@ -69,6 +69,7 @@ public:
 
     // Cache / Logs helpers
     Q_INVOKABLE qint64 imageCacheBytes() const;
+    Q_INVOKABLE void refreshImageCacheBytes();
     Q_INVOKABLE void clearImageCache();
     Q_INVOKABLE QStringList logFiles() const;
     Q_INVOKABLE QString readLogFile(const QString& relPath) const;

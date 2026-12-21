@@ -24,13 +24,14 @@ DialogShell {
                                             : null
 
     function clearSuggestions() {
+        acDebounceTimer.stop()
         suggestions = []
         showSuggestions = false
         selectedIndex = 0
         userNavigated = false
     }
 
-    function refreshSuggestions() {
+    function refreshSuggestions(immediate) {
         if (dlg.mode !== "eh" || applyingSuggestion) {
             clearSuggestions()
             return
@@ -41,21 +42,43 @@ DialogShell {
             if (TagTranslation.tagCount === 0 || TagTranslation.tagCountIndex === 0) {
                 TagTranslation.autoEnsureDatabase()
             }
-            var list = TagTranslation.autocomplete(txt, 10, pos)
-            suggestions = list
-            selectedIndex = 0
-            userNavigated = false
-            showSuggestions = list.length > 0
+            if (immediate) {
+                acDebounceTimer.stop()
+                TagTranslation.requestAutocomplete(txt, 10, pos, "filterDlg")
+            } else {
+                acDebounceTimer.restart()
+            }
         } else {
             clearSuggestions()
         }
     }
 
+    Timer {
+        id: acDebounceTimer
+        interval: 120
+        onTriggered: {
+            if (dlg.mode !== "eh" || dlg.applyingSuggestion) return
+            var txt = kwField.text || ""
+            var pos = kwField.cursorPosition
+            if (txt.length >= 1 && pos >= 1) {
+                TagTranslation.requestAutocomplete(txt, 10, pos, "filterDlg")
+            }
+        }
+    }
+
     Connections {
         target: TagTranslation
+        function onAutocompleteReady(tag, query, cursorPos, list) {
+            if (tag !== "filterDlg" || dlg.mode !== "eh" || dlg.applyingSuggestion) return
+            if (query !== (kwField.text || "") || cursorPos !== kwField.cursorPosition) return
+            dlg.suggestions = list
+            dlg.selectedIndex = 0
+            dlg.userNavigated = false
+            dlg.showSuggestions = list.length > 0
+        }
         function onStatusChanged() {
             if (dlg.open && dlg.mode === "eh" && kwField.inputActiveFocus && (kwField.text || "").length >= 1 && !dlg.applyingSuggestion) {
-                dlg.refreshSuggestions()
+                dlg.refreshSuggestions(false)
             }
         }
     }
@@ -77,7 +100,7 @@ DialogShell {
         kwField.forceInputFocus()
         applyingSuggestion = false
         if (isNs) {
-            refreshSuggestions()
+            refreshSuggestions(true)
         } else {
             clearSuggestions()
         }

@@ -24,8 +24,13 @@ void BlockRuleService::load() {
     if (m_db) {
         m_rules = m_db->getAllBlockRules();
         for (const auto& r : m_rules) {
-            if (r.target == 0) m_galleryGroups[r.groupId].append(r);
-            else m_commentGroups[r.groupId].append(r);
+            CompiledRule cr;
+            cr.row = r;
+            if (r.pattern == 70) {
+                cr.regex = QRegularExpression(r.expression, QRegularExpression::CaseInsensitiveOption);
+            }
+            if (r.target == 0) m_galleryGroups[r.groupId].append(std::move(cr));
+            else m_commentGroups[r.groupId].append(std::move(cr));
         }
 
         if (const auto cached = m_db->getConfig(QStringLiteral("builtInBlockedUser")); cached.has_value()) {
@@ -71,7 +76,7 @@ void BlockRuleService::refreshBuiltInBlockedUsers() {
     });
 }
 
-bool BlockRuleService::matchValue(const QString& candidate, int pattern, const QString& expr) {
+bool BlockRuleService::matchValue(const QString& candidate, int pattern, const QString& expr, const QRegularExpression& compiledRegex) {
     auto parseNum = [](const QString& s, bool* ok) -> double {
         QString t = s.trimmed();
         if (t.startsWith(QStringLiteral("Score "), Qt::CaseInsensitive)) t = t.mid(6).trimmed();
@@ -104,24 +109,24 @@ bool BlockRuleService::matchValue(const QString& candidate, int pattern, const Q
         return candidate.contains(expr, Qt::CaseInsensitive);
     case 60: // notContain
         return !candidate.contains(expr, Qt::CaseInsensitive);
-    case 70: { // regex
-        QRegularExpression re(expr, QRegularExpression::CaseInsensitiveOption);
-        return re.isValid() && re.match(candidate).hasMatch();
+    case 70: { // regex (precompiled on load)
+        return compiledRegex.isValid() && compiledRegex.match(candidate).hasMatch();
     }
     default:
         return false;
     }
 }
 
-bool BlockRuleService::matchGalleryRule(const Gallery& g, const BlockRuleRow& r) {
+bool BlockRuleService::matchGalleryRule(const Gallery& g, const CompiledRule& cr) {
+    const BlockRuleRow& r = cr.row;
     switch (r.attribute) {
     case 0: // title (De Morgan: for notContain, NEITHER title nor altTitle may contain expr)
         if (r.pattern == 60) {
-            return matchValue(g.title, r.pattern, r.expression) &&
-                   (g.altTitle.isEmpty() || matchValue(g.altTitle, r.pattern, r.expression));
+            return matchValue(g.title, r.pattern, r.expression, cr.regex) &&
+                   (g.altTitle.isEmpty() || matchValue(g.altTitle, r.pattern, r.expression, cr.regex));
         }
-        return matchValue(g.title, r.pattern, r.expression) ||
-               (!g.altTitle.isEmpty() && matchValue(g.altTitle, r.pattern, r.expression));
+        return matchValue(g.title, r.pattern, r.expression, cr.regex) ||
+               (!g.altTitle.isEmpty() && matchValue(g.altTitle, r.pattern, r.expression, cr.regex));
     case 10: { // tag
         if (r.pattern == 60) {
             for (const auto& t : g.tags) {
@@ -134,29 +139,30 @@ bool BlockRuleService::matchGalleryRule(const Gallery& g, const BlockRuleRow& r)
             return true;
         }
         for (const auto& t : g.tags) {
-            if (matchValue(t.raw(), r.pattern, r.expression)) return true;
+            if (matchValue(t.raw(), r.pattern, r.expression, cr.regex)) return true;
             if (!t.translatedKey.isEmpty() &&
-                matchValue(t.translatedNs + QLatin1Char(':') + t.translatedKey, r.pattern, r.expression)) {
+                matchValue(t.translatedNs + QLatin1Char(':') + t.translatedKey, r.pattern, r.expression, cr.regex)) {
                 return true;
             }
         }
         return false;
     }
     case 20: // uploader
-        return matchValue(g.uploader, r.pattern, r.expression);
+        return matchValue(g.uploader, r.pattern, r.expression, cr.regex);
     case 30: // gid
-        return matchValue(QString::number(g.gid), r.pattern, r.expression);
+        return matchValue(QString::number(g.gid), r.pattern, r.expression, cr.regex);
     default:
         return false;
     }
 }
 
-bool BlockRuleService::matchCommentRule(const GalleryComment& c, const BlockRuleRow& r) {
+bool BlockRuleService::matchCommentRule(const GalleryComment& c, const CompiledRule& cr) {
+    const BlockRuleRow& r = cr.row;
     switch (r.attribute) {
-    case 100: return matchValue(c.username, r.pattern, r.expression);
-    case 110: return matchValue(c.userId, r.pattern, r.expression);
-    case 120: return matchValue(c.score, r.pattern, r.expression);
-    case 130: return matchValue(c.contentText, r.pattern, r.expression);
+    case 100: return matchValue(c.username, r.pattern, r.expression, cr.regex);
+    case 110: return matchValue(c.userId, r.pattern, r.expression, cr.regex);
+    case 120: return matchValue(c.score, r.pattern, r.expression, cr.regex);
+    case 130: return matchValue(c.contentText, r.pattern, r.expression, cr.regex);
     default: return false;
     }
 }

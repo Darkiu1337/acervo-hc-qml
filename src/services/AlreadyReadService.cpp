@@ -4,6 +4,8 @@
 
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QPointer>
+#include <QtConcurrent>
 
 namespace acervo {
 
@@ -32,20 +34,27 @@ void AlreadyReadService::load() {
     QTimer::singleShot(2500, this, &AlreadyReadService::scheduleBackfill);
 }
 
+void AlreadyReadService::indexSingleEntry(const Gallery& g, int index) {
+    m_gidToIndex.insert(g.gid, index);
+    GalleryIdentity id = GalleryIdentity::extract(g);
+    for (const auto& tv : id.variants) {
+        m_titleIndex[tv.comparable].append(g.gid);
+    }
+    for (const auto& c : id.creators) {
+        m_creatorIndex[c].append(g.gid);
+    }
+    m_identities.insert(g.gid, std::move(id));
+}
+
 void AlreadyReadService::rebuildIndex() {
     m_gidToIndex.clear();
     m_identities.clear();
     m_titleIndex.clear();
+    m_creatorIndex.clear();
     m_crossMatchedToSource.clear();
 
     for (int i = 0; i < m_entries.size(); ++i) {
-        const auto& g = m_entries.at(i);
-        m_gidToIndex.insert(g.gid, i);
-        GalleryIdentity id = GalleryIdentity::extract(g);
-        for (const auto& tv : id.variants) {
-            m_titleIndex[tv.comparable].append(g.gid);
-        }
-        m_identities.insert(g.gid, std::move(id));
+        indexSingleEntry(m_entries.at(i), i);
     }
     ++m_hashEpoch;
 }
@@ -81,14 +90,35 @@ bool AlreadyReadService::isAlreadyRead(const Gallery& g) const {
         }
     }
 
-    // Fuzzy creator-assisted scan if candidate has creators
+    // Creator-indexed lookup (exact + substring >=5 chars) avoids scanning every identity
     if (!cand.creators.isEmpty()) {
-        for (auto it = m_identities.constBegin(); it != m_identities.constEnd(); ++it) {
-            if (checked.contains(it.key())) continue;
-            const auto res = GalleryIdentityMatcher::match(cand, it.value());
-            if (res.matched) {
-                m_crossMatchedToSource.insert(g.gid, it.key());
+        auto checkStoredGids = [&](const QList<qint64>& storedGids) -> bool {
+            for (qint64 storedGid : storedGids) {
+                if (checked.contains(storedGid)) continue;
+                checked.insert(storedGid);
+                const auto res = GalleryIdentityMatcher::match(cand, m_identities.value(storedGid));
+                if (res.matched) {
+                    m_crossMatchedToSource.insert(g.gid, storedGid);
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        for (const QString& c : cand.creators) {
+            const auto exactIt = m_creatorIndex.constFind(c);
+            if (exactIt != m_creatorIndex.constEnd() && checkStoredGids(exactIt.value())) {
                 return true;
+            }
+        }
+        for (const QString& c : cand.creators) {
+            if (c.size() < 5) continue;
+            for (auto it = m_creatorIndex.constBegin(); it != m_creatorIndex.constEnd(); ++it) {
+                const QString& stored = it.key();
+                if (stored.size() < 5 || stored == c) continue;
+                if (c.contains(stored) || stored.contains(c)) {
+                    if (checkStoredGids(it.value())) return true;
+                }
             }
         }
     }
@@ -103,24 +133,36 @@ void AlreadyReadService::markAsRead(const Gallery& g) {
     Gallery copy = g;
     copy.isAlreadyRead = true;
     m_entries.prepend(copy);
-    rebuildIndex();
+    // Shift existing index positions by +1 instead of re-normalizing all entries
+    for (auto it = m_gidToIndex.begin(); it != m_gidToIndex.end(); ++it) {
+        ++(*it);
+    }
+    indexSingleEntry(copy, 0);
+    m_crossMatchedToSource.remove(copy.gid);
+    ++m_hashEpoch;
     save();
     emit changed();
 
-    // Compute perceptual cover hash asynchronously for Tier 2 dedup
+    // Compute perceptual cover hash asynchronously off the main thread for Tier 2 dedup
     if (m_imageCache && copy.coverHash.isEmpty() && !copy.coverUrl.isEmpty()) {
         const qint64 gid = copy.gid;
-        m_imageCache->fetchImage(copy.coverUrl, copy.source, [this, gid](const QImage& img, const QString&) {
-            if (img.isNull()) return;
-            const auto hash = CoverPerceptualHash::computeFromImage(img);
-            if (!hash.has_value()) return;
-            const int idx = m_gidToIndex.value(gid, -1);
-            if (idx >= 0 && idx < m_entries.size()) {
-                m_entries[idx].coverHash = hash->toHex();
-                m_identities[gid].coverHash = hash;
-                ++m_hashEpoch;
-                m_saveDebounce.start();
-            }
+        QPointer<AlreadyReadService> self(this);
+        m_imageCache->fetchImage(copy.coverUrl, copy.source, [self, gid](const QImage& img, const QString&) {
+            if (!self || img.isNull()) return;
+            (void)QtConcurrent::run([self, gid, img]() {
+                const auto hash = CoverPerceptualHash::computeFromImage(img);
+                if (!hash.has_value() || !self) return;
+                QMetaObject::invokeMethod(self, [self, gid, hash]() {
+                    if (!self) return;
+                    const int idx = self->m_gidToIndex.value(gid, -1);
+                    if (idx >= 0 && idx < self->m_entries.size()) {
+                        self->m_entries[idx].coverHash = hash->toHex();
+                        self->m_identities[gid].coverHash = hash;
+                        ++self->m_hashEpoch;
+                        self->m_saveDebounce.start();
+                    }
+                }, Qt::QueuedConnection);
+            });
         });
     }
 }
@@ -131,7 +173,27 @@ void AlreadyReadService::unmarkAsRead(qint64 gid) {
     const int idx = m_gidToIndex.value(target, -1);
     if (idx < 0 || idx >= m_entries.size()) return;
     m_entries.removeAt(idx);
-    rebuildIndex();
+    m_gidToIndex.remove(target);
+    for (auto it = m_gidToIndex.begin(); it != m_gidToIndex.end(); ++it) {
+        if (*it > idx) --(*it);
+    }
+    const auto removedId = m_identities.take(target);
+    for (const auto& tv : removedId.variants) {
+        auto it = m_titleIndex.find(tv.comparable);
+        if (it != m_titleIndex.end()) {
+            it->removeAll(target);
+            if (it->isEmpty()) m_titleIndex.erase(it);
+        }
+    }
+    for (const auto& c : removedId.creators) {
+        auto it = m_creatorIndex.find(c);
+        if (it != m_creatorIndex.end()) {
+            it->removeAll(target);
+            if (it->isEmpty()) m_creatorIndex.erase(it);
+        }
+    }
+    m_crossMatchedToSource.clear();
+    ++m_hashEpoch;
     save();
     emit entryRemovedForSync(target);
     emit changed();
@@ -179,22 +241,33 @@ void AlreadyReadService::scheduleVisualCheck(const QList<Gallery>& candidates) {
 
         m_visuallyCheckedEpoch.insert(cand.gid, m_hashEpoch);
         ++m_activeVisualJobs;
-        m_imageCache->fetchImage(cand.coverUrl, cand.source, [this, cand](const QImage& img, const QString&) {
-            m_activeVisualJobs = qMax(0, m_activeVisualJobs - 1);
-            if (img.isNull()) return;
-            const auto hash = CoverPerceptualHash::computeFromImage(img);
-            if (!hash.has_value()) return;
-            GalleryIdentity cid = GalleryIdentity::extract(cand);
-            cid.coverHash = hash;
-            for (auto it = m_identities.constBegin(); it != m_identities.constEnd(); ++it) {
-                if (!it.value().coverHash.has_value()) continue;
-                const auto res = GalleryIdentityMatcher::match(cid, it.value());
-                if (res.matched) {
-                    m_crossMatchedToSource.insert(cand.gid, it.key());
-                    emit crossMatchedGidFound(cand.gid, it.key());
-                    break;
-                }
+        QPointer<AlreadyReadService> self(this);
+        m_imageCache->fetchImage(cand.coverUrl, cand.source, [self, cand](const QImage& img, const QString&) {
+            if (!self) return;
+            if (img.isNull()) {
+                self->m_activeVisualJobs = qMax(0, self->m_activeVisualJobs - 1);
+                return;
             }
+            (void)QtConcurrent::run([self, cand, img]() {
+                const auto hash = CoverPerceptualHash::computeFromImage(img);
+                if (!self) return;
+                QMetaObject::invokeMethod(self, [self, cand, hash]() {
+                    if (!self) return;
+                    self->m_activeVisualJobs = qMax(0, self->m_activeVisualJobs - 1);
+                    if (!hash.has_value()) return;
+                    GalleryIdentity cid = GalleryIdentity::extract(cand);
+                    cid.coverHash = hash;
+                    for (auto it = self->m_identities.constBegin(); it != self->m_identities.constEnd(); ++it) {
+                        if (!it.value().coverHash.has_value()) continue;
+                        const auto res = GalleryIdentityMatcher::match(cid, it.value());
+                        if (res.matched) {
+                            self->m_crossMatchedToSource.insert(cand.gid, it.key());
+                            emit self->crossMatchedGidFound(cand.gid, it.key());
+                            break;
+                        }
+                    }
+                }, Qt::QueuedConnection);
+            });
         });
     }
 }
@@ -208,22 +281,34 @@ void AlreadyReadService::scheduleBackfill() {
         ++queued;
         const qint64 gid = g.gid;
         const bool isLastInBatch = (queued == 4);
-        m_imageCache->fetchImage(g.coverUrl, g.source, [this, gid, isLastInBatch](const QImage& img, const QString&) {
-            if (!img.isNull()) {
-                const auto hash = CoverPerceptualHash::computeFromImage(img);
-                if (hash.has_value()) {
-                    const int idx = m_gidToIndex.value(gid, -1);
-                    if (idx >= 0 && idx < m_entries.size()) {
-                        m_entries[idx].coverHash = hash->toHex();
-                        m_identities[gid].coverHash = hash;
-                        ++m_hashEpoch;
-                        m_saveDebounce.start();
-                    }
+        QPointer<AlreadyReadService> self(this);
+        m_imageCache->fetchImage(g.coverUrl, g.source, [self, gid, isLastInBatch](const QImage& img, const QString&) {
+            if (!self) return;
+            if (img.isNull()) {
+                if (isLastInBatch) {
+                    QTimer::singleShot(1500, self, &AlreadyReadService::scheduleBackfill);
                 }
+                return;
             }
-            if (isLastInBatch) {
-                QTimer::singleShot(1500, this, &AlreadyReadService::scheduleBackfill);
-            }
+            (void)QtConcurrent::run([self, gid, isLastInBatch, img]() {
+                const auto hash = CoverPerceptualHash::computeFromImage(img);
+                if (!self) return;
+                QMetaObject::invokeMethod(self, [self, gid, isLastInBatch, hash]() {
+                    if (!self) return;
+                    if (hash.has_value()) {
+                        const int idx = self->m_gidToIndex.value(gid, -1);
+                        if (idx >= 0 && idx < self->m_entries.size()) {
+                            self->m_entries[idx].coverHash = hash->toHex();
+                            self->m_identities[gid].coverHash = hash;
+                            ++self->m_hashEpoch;
+                            self->m_saveDebounce.start();
+                        }
+                    }
+                    if (isLastInBatch) {
+                        QTimer::singleShot(1500, self, &AlreadyReadService::scheduleBackfill);
+                    }
+                }, Qt::QueuedConnection);
+            });
         });
     }
 }

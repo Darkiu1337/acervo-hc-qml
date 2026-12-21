@@ -219,7 +219,13 @@ void AppController::checkInArchiveBot() {
 }
 
 qint64 AppController::imageCacheBytes() const {
-    return m_imageCache ? m_imageCache->diskCacheBytes() : 0;
+    return m_imageCache ? m_imageCache->cachedDiskCacheBytes() : 0;
+}
+
+void AppController::refreshImageCacheBytes() {
+    if (m_imageCache) {
+        m_imageCache->refreshDiskCacheBytesAsync();
+    }
 }
 
 void AppController::clearImageCache() {

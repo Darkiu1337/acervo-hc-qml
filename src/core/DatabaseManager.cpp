@@ -643,6 +643,7 @@ QList<TagTranslationRow> DatabaseManager::searchTags(const QString& query, int l
 
     const QString trimmed = query.trimmed();
     const QString trimmedNs = nsFilter.trimmed();
+    const QString lowerNs = trimmedNs.toLower();
     if (trimmed.isEmpty() && trimmedNs.isEmpty()) return out;
 
     auto escapeLike = [](const QString& s) {
@@ -669,7 +670,7 @@ QList<TagTranslationRow> DatabaseManager::searchTags(const QString& query, int l
     if (trimmed.isEmpty()) {
         sql = QStringLiteral(
                   "SELECT namespace, _key, %1, %2, %3, intro, links FROM tag "
-                  "WHERE (LOWER(namespace) = LOWER(?) OR LOWER(%1) = LOWER(?)) "
+                  "WHERE (namespace = ? OR LOWER(%1) = ?) "
                   "ORDER BY LENGTH(_key), _key LIMIT ?")
                   .arg(transNsCol, tagNameCol, fullTagNameCol);
     } else if (trimmedNs.isEmpty()) {
@@ -685,7 +686,7 @@ QList<TagTranslationRow> DatabaseManager::searchTags(const QString& query, int l
     } else {
         sql = QStringLiteral(
                   "SELECT namespace, _key, %1, %2, %3, intro, links FROM tag "
-                  "WHERE (LOWER(namespace) = LOWER(?) OR LOWER(%1) = LOWER(?)) "
+                  "WHERE (namespace = ? OR LOWER(%1) = ?) "
                   "AND (_key LIKE ? ESCAPE '\\' OR %2 LIKE ? ESCAPE '\\') "
                   "ORDER BY CASE "
                   "  WHEN LOWER(_key) = LOWER(?) THEN 0 "
@@ -701,8 +702,8 @@ QList<TagTranslationRow> DatabaseManager::searchTags(const QString& query, int l
 
     int idx = 1;
     if (!trimmedNs.isEmpty()) {
-        bindStr(g.stmt, idx++, trimmedNs);
-        bindStr(g.stmt, idx++, trimmedNs);
+        bindStr(g.stmt, idx++, lowerNs);
+        bindStr(g.stmt, idx++, lowerNs);
     }
     if (!trimmed.isEmpty()) {
         bindStr(g.stmt, idx++, likeAny);
@@ -799,13 +800,14 @@ QList<QPair<QString, int>> DatabaseManager::searchTagCounts(const QString& query
 
     const QString col = m_tagCountCamel ? QStringLiteral("\"namespaceWithKey\"") : QStringLiteral("namespace_with_key");
     const QString escQ = escapeLike(trimmed);
-    const QString escNs = escapeLike(trimmedNs);
+    const QString nsStart = trimmedNs + QLatin1Char(':');
+    const QString nsEnd = trimmedNs + QLatin1Char(';'); // ASCII ':' + 1 enables PK B-tree range scan
 
     QString sql;
     if (!trimmedNs.isEmpty() && !trimmed.isEmpty()) {
         sql = QStringLiteral(
                   "SELECT %1, count FROM tag_count "
-                  "WHERE %1 LIKE ? ESCAPE '\\' "
+                  "WHERE %1 >= ? AND %1 < ? AND SUBSTR(%1, ?) LIKE ? ESCAPE '\\' "
                   "ORDER BY CASE "
                   "  WHEN LOWER(%1) = LOWER(?) THEN 0 "
                   "  WHEN %1 LIKE ? ESCAPE '\\' THEN 1 "
@@ -814,7 +816,7 @@ QList<QPair<QString, int>> DatabaseManager::searchTagCounts(const QString& query
     } else if (!trimmedNs.isEmpty()) {
         sql = QStringLiteral(
                   "SELECT %1, count FROM tag_count "
-                  "WHERE %1 LIKE ? ESCAPE '\\' "
+                  "WHERE %1 >= ? AND %1 < ? "
                   "ORDER BY count DESC, LENGTH(%1) LIMIT ?")
                   .arg(col);
     } else {
@@ -834,11 +836,15 @@ QList<QPair<QString, int>> DatabaseManager::searchTagCounts(const QString& query
 
     int idx = 1;
     if (!trimmedNs.isEmpty() && !trimmed.isEmpty()) {
-        bindStr(g.stmt, idx++, escNs + QStringLiteral(":%") + escQ + QLatin1Char('%'));
-        bindStr(g.stmt, idx++, trimmedNs + QLatin1Char(':') + trimmed);
-        bindStr(g.stmt, idx++, escNs + QLatin1Char(':') + escQ + QLatin1Char('%'));
+        bindStr(g.stmt, idx++, nsStart);
+        bindStr(g.stmt, idx++, nsEnd);
+        sqlite3_bind_int(g.stmt, idx++, static_cast<int>(nsStart.size()) + 1);
+        bindStr(g.stmt, idx++, QLatin1Char('%') + escQ + QLatin1Char('%'));
+        bindStr(g.stmt, idx++, nsStart + trimmed);
+        bindStr(g.stmt, idx++, escapeLike(trimmedNs) + QLatin1Char(':') + escQ + QLatin1Char('%'));
     } else if (!trimmedNs.isEmpty()) {
-        bindStr(g.stmt, idx++, escNs + QStringLiteral(":%"));
+        bindStr(g.stmt, idx++, nsStart);
+        bindStr(g.stmt, idx++, nsEnd);
     } else {
         bindStr(g.stmt, idx++, QLatin1Char('%') + escQ + QLatin1Char('%'));
         bindStr(g.stmt, idx++, trimmed);
@@ -865,10 +871,11 @@ std::optional<HttpCacheRow> DatabaseManager::getHttpCache(const QString& cacheKe
     if (!m_db) return std::nullopt;
     StmtGuard g;
     const char* sql = m_cacheCamel
-        ? "SELECT \"cacheKey\", url, \"expireDate\", content, headers FROM dio_cache WHERE \"cacheKey\"=?"
-        : "SELECT cache_key, url, expire_date, content, headers FROM dio_cache WHERE cache_key=?";
+        ? "SELECT \"cacheKey\", url, \"expireDate\", content, headers FROM dio_cache WHERE \"cacheKey\"=? AND \"expireDate\" > ?"
+        : "SELECT cache_key, url, expire_date, content, headers FROM dio_cache WHERE cache_key=? AND expire_date > ?";
     if (sqlite3_prepare_v2(m_db, sql, -1, &g.stmt, nullptr) != SQLITE_OK) return std::nullopt;
     bindStr(g.stmt, 1, cacheKey);
+    sqlite3_bind_int64(g.stmt, 2, QDateTime::currentMSecsSinceEpoch());
     if (sqlite3_step(g.stmt) == SQLITE_ROW) {
         HttpCacheRow r;
         r.cacheKey = colText(g.stmt, 0);
@@ -876,9 +883,7 @@ std::optional<HttpCacheRow> DatabaseManager::getHttpCache(const QString& cacheKe
         r.expireEpochMs = sqlite3_column_int64(g.stmt, 2);
         r.content = colBlob(g.stmt, 3);
         r.headers = colBlob(g.stmt, 4);
-        if (r.expireEpochMs > QDateTime::currentMSecsSinceEpoch()) {
-            return r;
-        }
+        return r;
     }
     return std::nullopt;
 }
@@ -901,12 +906,21 @@ bool DatabaseManager::putHttpCache(const HttpCacheRow& row) {
 
 bool DatabaseManager::deleteHttpCacheByUrlPrefix(const QString& prefix) {
     std::lock_guard lock(m_mutex);
-    if (!m_db) return false;
+    if (!m_db || prefix.isEmpty()) return false;
+    StmtGuard g;
+    const ushort last = prefix.back().unicode();
+    if (last < 0x7F) {
+        QString upper = prefix;
+        upper.back() = QChar(last + 1);
+        if (sqlite3_prepare_v2(m_db, "DELETE FROM dio_cache WHERE url >= ? AND url < ?", -1, &g.stmt, nullptr) != SQLITE_OK) return false;
+        bindStr(g.stmt, 1, prefix);
+        bindStr(g.stmt, 2, upper);
+        return sqlite3_step(g.stmt) == SQLITE_DONE;
+    }
     QString escaped = prefix;
     escaped.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
     escaped.replace(QLatin1Char('%'), QStringLiteral("\\%"));
     escaped.replace(QLatin1Char('_'), QStringLiteral("\\_"));
-    StmtGuard g;
     if (sqlite3_prepare_v2(m_db, "DELETE FROM dio_cache WHERE url LIKE ? ESCAPE '\\'", -1, &g.stmt, nullptr) != SQLITE_OK) return false;
     bindStr(g.stmt, 1, escaped + QLatin1Char('%'));
     return sqlite3_step(g.stmt) == SQLITE_DONE;

@@ -5,17 +5,34 @@ import "ui"
 
 Item {
     id: card
-    property var galleryData: ({})
+    property string titleText: ""
+    property string coverUrl: ""
+    property string sourceName: "eh"
+    property string categoryText: ""
+    property string languageText: ""
+    property string uploaderText: ""
+    property int pageCount: 0
+    property real ratingValue: 0
+    property bool hasRated: false
+    property bool isFavorite: false
+    property int favoriteTagIndex: -1
+    property bool isDownloaded: false
+    property bool isExpunged: false
+    property bool isWatchedSeen: false
+    property int readProgress: 0
+    property int nhentaiFavorites: 0
+    property var tagsList: []
     property bool detailed: false
     property bool fromWatched: false
-    signal openDetail(var item)
-    signal contextMenuRequested(var item, real x, real y)
+    signal openDetail()
+    signal contextMenuRequested(real x, real y)
+    signal toggleAlreadyReadRequested()
 
-    readonly property bool isSeen: Boolean(galleryData.isWatchedSeen)
-    readonly property int pages: galleryData.pageCount || 0
-    readonly property int progress: galleryData.readProgress || 0
+    readonly property bool isSeen: isWatchedSeen
+    readonly property int pages: pageCount
+    readonly property int progress: readProgress
     readonly property real progressRatio: (pages > 0 && progress > 0) ? Math.min(1.0, (progress + 1) / pages) : 0
-    readonly property color categoryTint: Theme.catColor(galleryData.category)
+    readonly property color categoryTint: Theme.catColor(categoryText)
     readonly property bool hovered: cardMa.containsMouse || readPillMa.containsMouse || checkBtnMa.containsMouse
 
     opacity: isSeen ? 0.54 : 1.0
@@ -44,9 +61,9 @@ Item {
             onClicked: function(mouse) {
                 if (mouse.button === Qt.RightButton) {
                     var p = mapToItem(null, mouse.x, mouse.y)
-                    card.contextMenuRequested(card.galleryData, p.x, p.y)
+                    card.contextMenuRequested(p.x, p.y)
                 } else {
-                    card.openDetail(card.galleryData)
+                    card.openDetail()
                 }
             }
         }
@@ -71,7 +88,7 @@ Item {
                 Image {
                     id: coverImg
                     anchors.fill: parent
-                    source: galleryData.coverUrl ? App.netImageUrl(galleryData.coverUrl, galleryData.source || "eh") : ""
+                    source: card.coverUrl ? App.netImageUrl(card.coverUrl, card.sourceName || "eh") : ""
                     fillMode: Image.PreserveAspectCrop
                     asynchronous: true
                     cache: true
@@ -116,7 +133,7 @@ Item {
                     spacing: 5
 
                     Rectangle {
-                        visible: (galleryData.category || "").length > 0
+                        visible: card.categoryText.length > 0
                         height: 20
                         width: catRow.implicitWidth + 12
                         radius: Theme.rXs
@@ -134,7 +151,7 @@ Item {
                                 anchors.verticalCenter: parent.verticalCenter
                             }
                             Text {
-                                text: galleryData.category || ""
+                                text: card.categoryText
                                 color: "#f5f2ec"
                                 font.family: Theme.fontSans
                                 font.pixelSize: 10
@@ -145,14 +162,14 @@ Item {
                     }
 
                     Rectangle {
-                        visible: Boolean(galleryData.isFavorite)
+                        visible: card.isFavorite
                         width: 20; height: 20; radius: Theme.rXs
                         color: Qt.rgba(0.05, 0.05, 0.05, 0.84)
                         AppIcon {
                             anchors.centerIn: parent
                             name: "heart-filled"
                             size: 11
-                            color: galleryData.favoriteTagIndex >= 0 ? Theme.favColor(galleryData.favoriteTagIndex) : Theme.red
+                            color: card.favoriteTagIndex >= 0 ? Theme.favColor(card.favoriteTagIndex) : Theme.red
                         }
                     }
                 }
@@ -165,7 +182,7 @@ Item {
                     spacing: 4
 
                     Rectangle {
-                        visible: (galleryData.language || "").length > 0
+                        visible: card.languageText.length > 0
                         height: 20
                         width: langLbl.implicitWidth + 10
                         radius: Theme.rXs
@@ -175,7 +192,7 @@ Item {
                         Text {
                             id: langLbl
                             anchors.centerIn: parent
-                            text: (galleryData.language || "").substring(0, 2).toUpperCase()
+                            text: card.languageText.substring(0, 2).toUpperCase()
                             color: Theme.accent
                             font.family: Theme.fontMono
                             font.pixelSize: 10
@@ -184,7 +201,7 @@ Item {
                     }
 
                     Rectangle {
-                        visible: Boolean(galleryData.isDownloaded)
+                        visible: card.isDownloaded
                         width: 20; height: 20; radius: Theme.rXs
                         color: Qt.rgba(0.05, 0.05, 0.05, 0.84)
                         AppIcon { anchors.centerIn: parent; name: "download"; size: 11; color: Theme.green }
@@ -244,7 +261,7 @@ Item {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: card.openDetail(card.galleryData)
+                            onClicked: card.openDetail()
                         }
                     }
 
@@ -259,7 +276,7 @@ Item {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: Browse.toggleAlreadyRead(card.galleryData)
+                            onClicked: card.toggleAlreadyReadRequested()
                         }
                     }
                 }
@@ -292,12 +309,12 @@ Item {
                 spacing: 6
 
                 Text {
-                    text: galleryData.title || ""
+                    text: card.titleText
                     color: Theme.fgBright
                     font.family: Theme.fontSans
                     font.pixelSize: 12
                     font.weight: Font.Medium
-                    font.strikeout: Boolean(galleryData.isExpunged)
+                    font.strikeout: card.isExpunged
                     maximumLineCount: 2
                     elide: Text.ElideRight
                     wrapMode: Text.Wrap
@@ -314,23 +331,23 @@ Item {
                     spacing: 6
 
                     RatingStars {
-                        visible: (galleryData.rating || 0) > 0
-                        rating: galleryData.rating || 0
-                        userRated: Boolean(galleryData.hasRated)
+                        visible: card.ratingValue > 0
+                        rating: card.ratingValue
+                        userRated: card.hasRated
                         starSize: 11
                     }
 
                     Text {
-                        visible: (galleryData.rating || 0) > 0
-                        text: (galleryData.rating || 0).toFixed(1)
+                        visible: card.ratingValue > 0
+                        text: card.ratingValue.toFixed(1)
                         color: Theme.fgMuted
                         font.family: Theme.fontMono
                         font.pixelSize: 10
                     }
 
                     Text {
-                        visible: (galleryData.nhentaiFavorites || 0) > 0 && (galleryData.rating || 0) <= 0
-                        text: "♥ " + galleryData.nhentaiFavorites
+                        visible: card.nhentaiFavorites > 0 && card.ratingValue <= 0
+                        text: "♥ " + card.nhentaiFavorites
                         color: Theme.fgMuted
                         font.family: Theme.fontMono
                         font.pixelSize: 10
@@ -339,8 +356,8 @@ Item {
                     Item { Layout.fillWidth: true }
 
                     Text {
-                        visible: (galleryData.uploader || "").length > 0
-                        text: galleryData.uploader || ""
+                        visible: card.uploaderText.length > 0
+                        text: card.uploaderText
                         color: Theme.muted
                         font.family: Theme.fontSans
                         font.pixelSize: 10
@@ -358,14 +375,15 @@ Item {
                     clip: true
 
                     Repeater {
-                        model: card.detailed ? (galleryData.tags || []).slice(0, 3) : []
+                        model: card.detailed ? (card.tagsList || []).slice(0, 3) : []
                         delegate: Rectangle {
+                            readonly property color nsTint: Theme.nsColor(modelData.ns)
                             height: 20
                             width: Math.min(82, tLbl.implicitWidth + 10)
                             radius: Theme.rXs
-                            color: Qt.rgba(Theme.nsColor(modelData.ns).r, Theme.nsColor(modelData.ns).g, Theme.nsColor(modelData.ns).b, 0.14)
+                            color: Qt.rgba(nsTint.r, nsTint.g, nsTint.b, 0.14)
                             border.width: 1
-                            border.color: Qt.rgba(Theme.nsColor(modelData.ns).r, Theme.nsColor(modelData.ns).g, Theme.nsColor(modelData.ns).b, 0.25)
+                            border.color: Qt.rgba(nsTint.r, nsTint.g, nsTint.b, 0.25)
                             Text {
                                 id: tLbl
                                 anchors.centerIn: parent
@@ -380,7 +398,7 @@ Item {
                     }
 
                     Rectangle {
-                        visible: card.detailed && (galleryData.tags || []).length > 3
+                        visible: card.detailed && (card.tagsList || []).length > 3
                         height: 20
                         width: moreLbl.implicitWidth + 8
                         radius: Theme.rXs
@@ -388,7 +406,7 @@ Item {
                         Text {
                             id: moreLbl
                             anchors.centerIn: parent
-                            text: "+" + ((galleryData.tags || []).length - 3)
+                            text: "+" + ((card.tagsList || []).length - 3)
                             color: Theme.fgMuted
                             font.family: Theme.fontMono
                             font.pixelSize: 10

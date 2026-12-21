@@ -38,8 +38,8 @@ QString ImageCacheManager::diskPathForUrl(const QString& url) const {
 }
 
 bool ImageCacheManager::isCachedOnDisk(const QString& url) const {
-    const QString p = diskPathForUrl(url);
-    return QFile::exists(p) && QFileInfo(p).size() > 64;
+    const QFileInfo fi(diskPathForUrl(url));
+    return fi.exists() && fi.size() > 64;
 }
 
 void ImageCacheManager::fetchToDisk(const QString& url, GallerySource source,
@@ -51,7 +51,8 @@ void ImageCacheManager::fetchToDisk(const QString& url, GallerySource source,
 
     const QString norm = normalizeImageUrl(url);
     const QString dest = diskPathForUrl(norm);
-    if (QFile::exists(dest) && QFileInfo(dest).size() > 64) {
+    const QFileInfo destInfo(dest);
+    if (destInfo.exists() && destInfo.size() > 64) {
         if (cb) cb(true, dest, {});
         return;
     }
@@ -104,19 +105,29 @@ void ImageCacheManager::fetchImage(const QString& url, GallerySource source,
         if (QImage* hit = m_memCache.object(memKey)) {
             QImage copy = *hit;
             lock.unlock();
-            if (cb) cb(copy, diskPathForUrl(norm));
+            if (cb) cb(copy, QString());
             return;
         }
     }
 
+    // Coalesce concurrent decode requests for the same memKey (e.g. 20-40 sprites on one EH sheet)
+    if (m_inflightDecodes.contains(memKey)) {
+        m_inflightDecodes[memKey].append(std::move(cb));
+        return;
+    }
+    m_inflightDecodes.insert(memKey, {std::move(cb)});
+
     QPointer<ImageCacheManager> self(this);
-    fetchToDisk(norm, source, [self, norm, memKey, targetSize, cb = std::move(cb)](bool ok, const QString& path, const QString&) mutable {
+    fetchToDisk(norm, source, [self, norm, memKey, targetSize](bool ok, const QString& path, const QString&) {
         if (!self || self->m_shuttingDown.load()) return;
         if (!ok || path.isEmpty()) {
-            if (cb) cb(QImage(), {});
+            const auto waiters = self->m_inflightDecodes.take(memKey);
+            for (const auto& fn : waiters) {
+                if (fn) fn(QImage(), {});
+            }
             return;
         }
-        (void)QtConcurrent::run([self, norm, memKey, path, targetSize, cb = std::move(cb)]() mutable {
+        (void)QtConcurrent::run([self, norm, memKey, path, targetSize]() {
             if (!self || self->m_shuttingDown.load()) return;
             QImageReader reader(path);
             reader.setDecideFormatFromContent(true);
@@ -132,7 +143,7 @@ void ImageCacheManager::fetchImage(const QString& url, GallerySource source,
                 // Evict corrupt/truncated disk file so future retries re-download cleanly
                 QFile::remove(path);
             }
-            QMetaObject::invokeMethod(self, [self, norm, memKey, img, path, cb = std::move(cb)]() {
+            QMetaObject::invokeMethod(self, [self, norm, memKey, img, path]() {
                 if (!self || self->m_shuttingDown.load()) return;
                 if (!img.isNull()) {
                     const int kb = qMax(1, static_cast<int>(img.sizeInBytes() / 1024));
@@ -140,7 +151,10 @@ void ImageCacheManager::fetchImage(const QString& url, GallerySource source,
                     self->m_memCache.insert(memKey, new QImage(img), kb);
                     self->m_memKeysByNorm[norm].insert(memKey);
                 }
-                if (cb) cb(img, path);
+                const auto waiters = self->m_inflightDecodes.take(memKey);
+                for (const auto& fn : waiters) {
+                    if (fn) fn(img, path);
+                }
             }, Qt::QueuedConnection);
         });
     });
@@ -163,18 +177,26 @@ void ImageCacheManager::clearDiskCache() {
         m_memCache.clear();
         m_memKeysByNorm.clear();
     }
-    QDir root(AppPaths::instance().imageCacheDir());
-    if (root.exists()) {
-        for (const QFileInfo& sub : root.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-            QDir sd(sub.absoluteFilePath());
-            for (const QFileInfo& fi : sd.entryInfoList(QDir::Files)) {
-                if (!fi.fileName().endsWith(QStringLiteral(".part"))) {
-                    QFile::remove(fi.absoluteFilePath());
+    const QString cacheDir = AppPaths::instance().imageCacheDir();
+    m_cachedDiskBytes.store(0);
+    emit diskCacheChanged();
+    QPointer<ImageCacheManager> self(this);
+    (void)QtConcurrent::run([self, cacheDir]() {
+        QDir root(cacheDir);
+        if (root.exists()) {
+            for (const QFileInfo& sub : root.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+                QDir sd(sub.absoluteFilePath());
+                for (const QFileInfo& fi : sd.entryInfoList(QDir::Files)) {
+                    if (!fi.fileName().endsWith(QStringLiteral(".part"))) {
+                        QFile::remove(fi.absoluteFilePath());
+                    }
                 }
             }
         }
-    }
-    emit diskCacheChanged();
+        if (self) {
+            self->refreshDiskCacheBytesAsync();
+        }
+    });
 }
 
 qint64 ImageCacheManager::diskCacheBytes() const {
@@ -184,7 +206,25 @@ qint64 ImageCacheManager::diskCacheBytes() const {
         QDir sd(sub.absoluteFilePath());
         for (const QFileInfo& fi : sd.entryInfoList(QDir::Files)) total += fi.size();
     }
+    m_cachedDiskBytes.store(total);
     return total;
+}
+
+void ImageCacheManager::refreshDiskCacheBytesAsync() {
+    const QString cacheDir = AppPaths::instance().imageCacheDir();
+    QPointer<ImageCacheManager> self(this);
+    (void)QtConcurrent::run([self, cacheDir]() {
+        qint64 total = 0;
+        QDir root(cacheDir);
+        for (const QFileInfo& sub : root.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+            QDir sd(sub.absoluteFilePath());
+            for (const QFileInfo& fi : sd.entryInfoList(QDir::Files)) total += fi.size();
+        }
+        if (self) {
+            self->m_cachedDiskBytes.store(total);
+            QMetaObject::invokeMethod(self, &ImageCacheManager::diskCacheChanged, Qt::QueuedConnection);
+        }
+    });
 }
 
 void ImageCacheManager::pruneDiskCacheAsync(qint64 maxBytes) {
@@ -207,7 +247,13 @@ void ImageCacheManager::pruneDiskCacheAsync(qint64 maxBytes) {
                 total += fi.size();
             }
         }
-        if (total <= maxBytes) return;
+        if (total <= maxBytes) {
+            if (self) {
+                self->m_cachedDiskBytes.store(total);
+                QMetaObject::invokeMethod(self, &ImageCacheManager::diskCacheChanged, Qt::QueuedConnection);
+            }
+            return;
+        }
         std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) {
             return a.mtime < b.mtime;
         });
@@ -217,6 +263,7 @@ void ImageCacheManager::pruneDiskCacheAsync(qint64 maxBytes) {
             if (QFile::remove(e.path)) total -= e.size;
         }
         if (self) {
+            self->m_cachedDiskBytes.store(total);
             QMetaObject::invokeMethod(self, &ImageCacheManager::diskCacheChanged, Qt::QueuedConnection);
         }
     });

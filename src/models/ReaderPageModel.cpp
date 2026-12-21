@@ -89,6 +89,38 @@ void ReaderPageModel::updatePageState(int pageIndex, const QString& imageUrl, co
     }
 }
 
+bool ReaderPageModel::splitPageSlot(int pageIndex, const QString& firstHalf, const QString& secondHalf,
+                                    int fullWidth, int fullHeight) {
+    for (int i = 0; i < m_slots.size(); ++i) {
+        if (m_slots[i].pageIndex == pageIndex && m_slots[i].splitHalf.isEmpty() && m_slots[i].secondPageIndex < 0) {
+            ReaderPageSlot base = m_slots[i];
+            const QString baseUrl = base.imageUrl;
+            const int halfW = qMax(1, fullWidth / 2);
+
+            m_slots[i].splitHalf = firstHalf;
+            m_slots[i].imageUrl = baseUrl.isEmpty() ? QString() : (baseUrl + QStringLiteral("&split=") + firstHalf);
+            m_slots[i].width = halfW;
+            m_slots[i].height = fullHeight;
+            m_slots[i].isSpread = true;
+            const QModelIndex idx = index(i);
+            emit dataChanged(idx, idx);
+
+            ReaderPageSlot second = base;
+            second.splitHalf = secondHalf;
+            second.imageUrl = baseUrl.isEmpty() ? QString() : (baseUrl + QStringLiteral("&split=") + secondHalf);
+            second.width = halfW;
+            second.height = fullHeight;
+            second.isSpread = true;
+            beginInsertRows(QModelIndex(), i + 1, i + 1);
+            m_slots.insert(i + 1, std::move(second));
+            endInsertRows();
+            emit countChanged();
+            return true;
+        }
+    }
+    return false;
+}
+
 int ReaderPageModel::slotIndexForPage(int pageIndex) const {
     for (int i = 0; i < m_slots.size(); ++i) {
         if (m_slots[i].pageIndex == pageIndex || m_slots[i].secondPageIndex == pageIndex) {

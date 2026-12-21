@@ -79,11 +79,28 @@ Rectangle {
         delegate: GalleryCardGrid {
             width: gridView.cellWidth
             height: gridView.cellHeight
-            galleryData: model.rawMap
+            titleText: model.title || ""
+            coverUrl: model.coverUrl || ""
+            sourceName: model.source || "eh"
+            categoryText: model.category || ""
+            languageText: model.language || ""
+            uploaderText: model.uploader || ""
+            pageCount: model.pageCount || 0
+            ratingValue: model.rating || 0
+            hasRated: Boolean(model.hasRated)
+            isFavorite: Boolean(model.isFavorite)
+            favoriteTagIndex: model.favoriteTagIndex !== undefined ? model.favoriteTagIndex : -1
+            isDownloaded: Boolean(model.isDownloaded)
+            isExpunged: Boolean(model.isExpunged)
+            isWatchedSeen: Boolean(model.isWatchedSeen)
+            readProgress: model.readProgress || 0
+            nhentaiFavorites: model.nhentaiFavorites || 0
+            tagsList: root.isDetailedGrid ? (model.tags || []) : []
             detailed: root.isDetailedGrid
             fromWatched: root.fromWatched
-            onOpenDetail: function(item) { root.openDetail(item) }
-            onContextMenuRequested: function(item, x, y) { root.contextMenuRequested(item, x, y) }
+            onOpenDetail: root.openDetail(model.rawMap)
+            onContextMenuRequested: function(x, y) { root.contextMenuRequested(model.rawMap, x, y) }
+            onToggleAlreadyReadRequested: Browse.toggleAlreadyRead(model.rawMap)
         }
 
         ScrollBar.vertical: ScrollBar {
@@ -117,10 +134,26 @@ Rectangle {
 
         delegate: GalleryCardList {
             width: listView.width
-            galleryData: model.rawMap
+            titleText: model.title || ""
+            coverUrl: model.coverUrl || ""
+            sourceName: model.source || "eh"
+            categoryText: model.category || ""
+            languageText: model.language || ""
+            uploaderText: model.uploader || ""
+            publishTimeText: model.publishTime || ""
+            pageCount: model.pageCount || 0
+            ratingValue: model.rating || 0
+            hasRated: Boolean(model.hasRated)
+            isFavorite: Boolean(model.isFavorite)
+            favoriteTagIndex: model.favoriteTagIndex !== undefined ? model.favoriteTagIndex : -1
+            isDownloaded: Boolean(model.isDownloaded)
+            isExpunged: Boolean(model.isExpunged)
+            isWatchedSeen: Boolean(model.isWatchedSeen)
+            readProgress: model.readProgress || 0
+            tagsList: model.tags || []
             fromWatched: root.fromWatched
-            onOpenDetail: function(item) { root.openDetail(item) }
-            onContextMenuRequested: function(item, x, y) { root.contextMenuRequested(item, x, y) }
+            onOpenDetail: root.openDetail(model.rawMap)
+            onContextMenuRequested: function(x, y) { root.contextMenuRequested(model.rawMap, x, y) }
         }
 
         ScrollBar.vertical: ScrollBar {

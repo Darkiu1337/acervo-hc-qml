@@ -129,11 +129,11 @@ void BrowseController::refreshCurrentFeed(const QString& tab) {
 QList<Gallery> BrowseController::postProcess(QList<Gallery> raw, bool hideAlreadyRead, bool applyWatchedDim,
                                              const ClientFilter* clientFilter) {
     if (m_blockRules) raw = m_blockRules->filterGalleries(raw);
+    if (m_tagTrans) m_tagTrans->translateGalleries(raw);
 
     QList<Gallery> out;
     out.reserve(raw.size());
     for (auto& g : raw) {
-        if (m_tagTrans) m_tagTrans->translateTags(g.tags);
         if (m_readProgress) g.readProgress = m_readProgress->getProgress(g.gid);
         if (m_downloads) g.isDownloaded = m_downloads->isGalleryDownloaded(g.gid);
         if (m_localFavs && g.source != GallerySource::EH) g.isFavorite = m_localFavs->isFavorite(g.gid);

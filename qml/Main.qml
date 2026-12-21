@@ -270,30 +270,53 @@ ApplicationWindow {
                         onContextMenuRequested: function(item, x, y) { win.openCardContextMenu(item, x, y, false) }
                     }
 
-                    DownloadView {
+                    Loader {
+                        id: downloadLoader
                         anchors.fill: parent
+                        property bool visited: false
                         visible: App.currentTab === "downloads"
+                        onVisibleChanged: if (visible) visited = true
+                        active: visited || visible
+                        sourceComponent: DownloadView {}
                     }
 
-                    HistoryView {
+                    Loader {
+                        id: historyLoader
                         anchors.fill: parent
+                        property bool visited: false
                         visible: App.currentTab === "history"
-                        onOpenDetail: function(item) { Detail.openGallery(item, false) }
-                        onContextMenuRequested: function(item, x, y) { win.openCardContextMenu(item, x, y, false) }
+                        onVisibleChanged: if (visible) visited = true
+                        active: visited || visible
+                        sourceComponent: HistoryView {
+                            onOpenDetail: function(item) { Detail.openGallery(item, false) }
+                            onContextMenuRequested: function(item, x, y) { win.openCardContextMenu(item, x, y, false) }
+                        }
                     }
 
-                    AlreadyReadView {
+                    Loader {
+                        id: alreadyReadLoader
                         anchors.fill: parent
+                        property bool visited: false
                         visible: App.currentTab === "alreadyRead"
-                        onOpenDetail: function(item) { Detail.openGallery(item, false) }
-                        onContextMenuRequested: function(item, x, y) { win.openCardContextMenu(item, x, y, false) }
+                        onVisibleChanged: if (visible) visited = true
+                        active: visited || visible
+                        sourceComponent: AlreadyReadView {
+                            onOpenDetail: function(item) { Detail.openGallery(item, false) }
+                            onContextMenuRequested: function(item, x, y) { win.openCardContextMenu(item, x, y, false) }
+                        }
                     }
 
-                    SettingsView {
-                        objectName: "settingsView"
+                    Loader {
+                        id: settingsLoader
                         anchors.fill: parent
+                        property bool visited: false
                         visible: App.currentTab === "settings"
-                        onOpenAccountDialog: accountDlg.open = true
+                        onVisibleChanged: if (visible) visited = true
+                        active: visited || visible
+                        sourceComponent: SettingsView {
+                            objectName: "settingsView"
+                            onOpenAccountDialog: accountDlg.open = true
+                        }
                     }
                 }
 
@@ -371,12 +394,21 @@ ApplicationWindow {
     AccountDialog { id: accountDlg; objectName: "accountDlg" }
     WatchedProgressView { id: watchedDlg }
 
-    // Full-screen Hardware-Accelerated Reader
-    ReaderView {
-        id: readerView
-        objectName: "readerView"
-        isFullscreen: win.visibility === Window.FullScreen
-        onToggleFullscreenRequested: win.visibility = (win.visibility === Window.FullScreen ? Window.Windowed : Window.FullScreen)
+    // Full-screen Hardware-Accelerated Reader (lazy-loaded on first open)
+    Loader {
+        id: readerLoader
+        anchors.fill: parent
+        z: 120
+        property bool openedOnce: false
+        visible: Reader.active
+        active: openedOnce || Reader.active
+        onActiveChanged: if (active) openedOnce = true
+        sourceComponent: ReaderView {
+            id: readerView
+            objectName: "readerView"
+            isFullscreen: win.visibility === Window.FullScreen
+            onToggleFullscreenRequested: win.visibility = (win.visibility === Window.FullScreen ? Window.Windowed : Window.FullScreen)
+        }
     }
 
     // Security / Privacy Lock Overlay

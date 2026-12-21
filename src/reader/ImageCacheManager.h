@@ -37,6 +37,8 @@ public:
     void evictUrl(const QString& url);
     Q_INVOKABLE void clearDiskCache();
     Q_INVOKABLE qint64 diskCacheBytes() const;
+    qint64 cachedDiskCacheBytes() const { return m_cachedDiskBytes.load(); }
+    void refreshDiskCacheBytesAsync();
     void pruneDiskCacheAsync(qint64 maxBytes = 512LL * 1024 * 1024);
 
 signals:
@@ -48,6 +50,8 @@ private:
     QCache<QString, QImage> m_memCache; // cost in KB, max 256*1024 KB
     QHash<QString, QSet<QString>> m_memKeysByNorm;
     QHash<QString, QList<std::function<void(bool, const QString&, const QString&)>>> m_inflight;
+    QHash<QString, QList<std::function<void(const QImage&, const QString&)>>> m_inflightDecodes;
+    mutable std::atomic<qint64> m_cachedDiskBytes{0};
     std::atomic<bool> m_shuttingDown{false};
 };
 

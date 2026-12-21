@@ -644,7 +644,7 @@ FocusScope {
         visible: Reader.isVertical
         model: Reader.isVertical ? Reader.pageModel : null
         spacing: Settings.imageSpace
-        cacheBuffer: 2400
+        cacheBuffer: 1200
         boundsBehavior: Flickable.StopAtBounds
         clip: true
 
@@ -661,7 +661,7 @@ FocusScope {
                 width: parent.targetW; height: parent.height
                 source: model.imageUrl
                 fillMode: Image.PreserveAspectFit
-                asynchronous: true; smooth: true; mipmap: true
+                asynchronous: true; smooth: true; mipmap: true; cache: false
             }
 
             Text {
@@ -702,7 +702,7 @@ FocusScope {
         layoutDirection: Reader.isRtl ? Qt.RightToLeft : Qt.LeftToRight
         model: Reader.isHorizontalList ? Reader.pageModel : null
         spacing: Settings.imageSpace
-        cacheBuffer: 2000
+        cacheBuffer: 1000
         boundsBehavior: Flickable.StopAtBounds
         clip: true
 
@@ -716,7 +716,7 @@ FocusScope {
                 anchors.fill: parent
                 source: model.imageUrl
                 fillMode: Image.PreserveAspectFit
-                asynchronous: true; smooth: true; mipmap: true
+                asynchronous: true; smooth: true; mipmap: true; cache: false
             }
 
             MouseArea {

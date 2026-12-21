@@ -92,7 +92,10 @@ qint64 DownloadService::stableLocalGid(const QString& path) {
 void DownloadService::load() {
     m_galleries.clear();
     m_galleryDoneCounts.clear();
+    m_galleryCoverPaths.clear();
     m_archives.clear();
+    m_archiveCoverPaths.clear();
+    m_archiveImageCounts.clear();
 
     if (m_db) {
         m_galleryGroups = m_db->getGalleryGroups();
@@ -115,9 +118,78 @@ void DownloadService::load() {
         }
     }
 
-    scanLocalGalleries();
+    // Build models immediately from DB metadata (no blocking filesystem scans on startup)
     rebuildModels();
+    refreshCoverCachesAsync();
+    scanLocalGalleries();
     emit groupsChanged();
+}
+
+void DownloadService::refreshCoverCachesAsync() {
+    const quint64 gen = ++m_coverRefreshGen;
+    QList<QPair<qint64, QString>> galleryDirs;
+    galleryDirs.reserve(m_galleries.size());
+    for (auto it = m_galleries.constBegin(); it != m_galleries.constEnd(); ++it) {
+        galleryDirs.append({it.key(), galleryFolderPath(it.value())});
+    }
+    QList<QPair<qint64, QString>> archiveDirs;
+    archiveDirs.reserve(m_archives.size());
+    for (auto it = m_archives.constBegin(); it != m_archives.constEnd(); ++it) {
+        archiveDirs.append({it.key(), archiveUnpackedDir(it.value())});
+    }
+    if (galleryDirs.isEmpty() && archiveDirs.isEmpty()) return;
+
+    QPointer<DownloadService> self(this);
+    (void)QtConcurrent::run([self, gen, galleryDirs, archiveDirs]() {
+        auto listImages = [](const QString& folder) -> QStringList {
+            QDir dir(folder);
+            if (!dir.exists()) return {};
+            QStringList files = dir.entryList(QDir::Files);
+            files.erase(std::remove_if(files.begin(), files.end(), [](const QString& f) { return !isImageFileName(f); }), files.end());
+            std::sort(files.begin(), files.end(), naturalLess);
+            for (QString& f : files) f = dir.filePath(f);
+            return files;
+        };
+
+        QHash<qint64, QString> gCovers;
+        for (const auto& pair : galleryDirs) {
+            const QStringList imgs = listImages(pair.second);
+            if (!imgs.isEmpty()) gCovers.insert(pair.first, imgs.first());
+        }
+        QHash<qint64, QString> aCovers;
+        QHash<qint64, int> aCounts;
+        for (const auto& pair : archiveDirs) {
+            const QStringList imgs = listImages(pair.second);
+            aCounts.insert(pair.first, static_cast<int>(imgs.size()));
+            if (!imgs.isEmpty()) aCovers.insert(pair.first, imgs.first());
+        }
+
+        if (!self) return;
+        QMetaObject::invokeMethod(self, [self, gen, gCovers, aCovers, aCounts]() {
+            if (!self || self->m_coverRefreshGen != gen) return;
+            bool changed = false;
+            for (auto it = gCovers.constBegin(); it != gCovers.constEnd(); ++it) {
+                if (self->m_galleries.contains(it.key()) && self->m_galleryCoverPaths.value(it.key()) != it.value()) {
+                    self->m_galleryCoverPaths.insert(it.key(), it.value());
+                    changed = true;
+                }
+            }
+            for (auto it = aCounts.constBegin(); it != aCounts.constEnd(); ++it) {
+                if (self->m_archives.contains(it.key())) {
+                    if (self->m_archiveImageCounts.value(it.key(), -1) != it.value()) {
+                        self->m_archiveImageCounts.insert(it.key(), it.value());
+                        changed = true;
+                    }
+                    const QString c = aCovers.value(it.key());
+                    if (!c.isEmpty() && self->m_archiveCoverPaths.value(it.key()) != c) {
+                        self->m_archiveCoverPaths.insert(it.key(), c);
+                        changed = true;
+                    }
+                }
+            }
+            if (changed) self->rebuildModels();
+        }, Qt::QueuedConnection);
+    });
 }
 
 void DownloadService::setSelectedGroup(const QString& g) {
@@ -192,8 +264,7 @@ void DownloadService::rebuildModels() {
         it.publishTime = r.publishTime;
         it.tags = r.tags;
         if (m_readProgress) it.readProgress = m_readProgress->getProgress(r.gid);
-        const auto imgs = downloadedImagePaths(r.gid);
-        if (!imgs.isEmpty()) it.coverPath = imgs.first();
+        it.coverPath = m_galleryCoverPaths.value(r.gid);
         gItems.append(std::move(it));
     }
     std::sort(gItems.begin(), gItems.end(), [](const auto& a, const auto& b) {
@@ -223,9 +294,9 @@ void DownloadService::rebuildModels() {
         it.publishTime = a.publishTime;
         it.tags = a.tags;
         if (m_readProgress) it.readProgress = m_readProgress->getProgress(a.gid);
-        const auto imgs = archiveImagePaths(a.gid);
-        it.downloadedCount = static_cast<int>(imgs.size());
-        it.coverPath = !imgs.isEmpty() ? imgs.first() : a.coverUrl;
+        it.downloadedCount = m_archiveImageCounts.value(a.gid, 0);
+        const QString cachedCover = m_archiveCoverPaths.value(a.gid);
+        it.coverPath = !cachedCover.isEmpty() ? cachedCover : a.coverUrl;
         aItems.append(std::move(it));
     }
     m_archiveModel.setItems(aItems);
@@ -493,7 +564,10 @@ void DownloadService::finishImageTask(qint64 gid, int serialNo, const QString& r
                         updated.pageCount = row.pageCount;
                         if (updated.coverPath.isEmpty()) {
                             const QString abs = QDir(AppPaths::instance().dataDir()).filePath(relPath);
-                            if (QFile::exists(abs)) updated.coverPath = abs;
+                            if (QFile::exists(abs)) {
+                                updated.coverPath = abs;
+                                m_galleryCoverPaths.insert(gid, abs);
+                            }
                         }
                         m_galleryModel.updateItem(updated);
                         found = true;
@@ -596,6 +670,7 @@ void DownloadService::deleteGallery(qint64 gid, bool deleteFiles) {
         if (deleteFiles && QDir(folder).exists()) QDir(folder).removeRecursively();
         m_galleries.remove(gid);
         m_galleryDoneCounts.remove(gid);
+        m_galleryCoverPaths.remove(gid);
     }
     if (m_db) m_db->deleteDownloadedGallery(gid);
     rebuildModels();
@@ -805,6 +880,7 @@ void DownloadService::downloadArchiveZip(const DownloadedArchiveRow& row, const 
                             f.write(QJsonDocument(QJsonObject{{QStringLiteral("gid"), gid}}).toJson());
                         }
                         emit self->toastMessage(QStringLiteral("Arquivo extraído: %1").arg(self->m_archives[gid].title.left(44)));
+                        self->refreshCoverCachesAsync();
                     } else {
                         self->m_archives[gid].archiveStatusIndex = 20;
                         if (self->m_db) self->m_db->updateDownloadedArchiveStatus(gid, 20);
@@ -848,6 +924,8 @@ void DownloadService::deleteArchive(qint64 gid, bool deleteFiles) {
             QFile::remove(zipPath);
         }
         m_archives.remove(gid);
+        m_archiveCoverPaths.remove(gid);
+        m_archiveImageCounts.remove(gid);
     }
     if (m_db) m_db->deleteDownloadedArchive(gid);
     rebuildModels();
@@ -981,47 +1059,59 @@ QStringList DownloadService::localGalleryImages(const QString& folderPath) const
 }
 
 void DownloadService::scanLocalGalleries() {
-    m_localGalleries.clear();
+    const quint64 gen = ++m_localScanGen;
     const QStringList roots = m_settings ? m_settings->extraGalleryScanPaths()
                                          : QStringList{AppPaths::instance().defaultLocalGalleryDir()};
-    QSet<QString> visited;
+    QPointer<DownloadService> self(this);
+    (void)QtConcurrent::run([self, gen, roots]() {
+        QList<DownloadDisplayItem> found;
+        QSet<QString> visited;
 
-    for (const QString& root : roots) {
-        if (!QDir(root).exists()) continue;
-        QDirIterator it(root, QDir::Dirs | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
-        QStringList dirs = {root};
-        while (it.hasNext()) dirs.append(it.next());
+        for (const QString& root : roots) {
+            if (!QDir(root).exists()) continue;
+            QDirIterator it(root, QDir::Dirs | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+            QStringList dirs = {root};
+            while (it.hasNext()) dirs.append(it.next());
 
-        for (const QString& d : dirs) {
-            const QString canon = QFileInfo(d).canonicalFilePath();
-            if (canon.isEmpty() || visited.contains(canon)) continue;
-            visited.insert(canon);
+            for (const QString& d : dirs) {
+                const QString canon = QFileInfo(d).canonicalFilePath();
+                if (canon.isEmpty() || visited.contains(canon)) continue;
+                visited.insert(canon);
 
-            // Exclude Acervo-managed download/archive folders
-            if (QFile::exists(QDir(canon).filePath(QStringLiteral("metadata"))) ||
-                QFile::exists(QDir(canon).filePath(QStringLiteral("ametadata")))) {
-                continue;
+                // Exclude Acervo-managed download/archive folders
+                QDir cd(canon);
+                if (cd.exists(QStringLiteral("metadata")) || cd.exists(QStringLiteral("ametadata"))) {
+                    continue;
+                }
+                QStringList files = cd.entryList(QDir::Files);
+                files.erase(std::remove_if(files.begin(), files.end(), [](const QString& f) { return !isImageFileName(f); }), files.end());
+                if (files.isEmpty()) continue;
+                std::sort(files.begin(), files.end(), naturalLess);
+
+                DownloadDisplayItem item;
+                item.gid = stableLocalGid(canon);
+                item.kind = QStringLiteral("local");
+                item.title = QFileInfo(canon).fileName();
+                item.category = QStringLiteral("Local");
+                item.localDir = canon;
+                item.coverPath = cd.filePath(files.first());
+                item.pageCount = static_cast<int>(files.size());
+                item.downloadedCount = item.pageCount;
+                item.statusCode = 2;
+                item.statusLabel = QStringLiteral("Local");
+                found.append(std::move(item));
             }
-            const QStringList imgs = localGalleryImages(canon);
-            if (imgs.isEmpty()) continue;
-
-            DownloadDisplayItem item;
-            item.gid = stableLocalGid(canon);
-            item.kind = QStringLiteral("local");
-            item.title = QFileInfo(canon).fileName();
-            item.category = QStringLiteral("Local");
-            item.localDir = canon;
-            item.coverPath = imgs.first();
-            item.pageCount = static_cast<int>(imgs.size());
-            item.downloadedCount = item.pageCount;
-            item.statusCode = 2;
-            item.statusLabel = QStringLiteral("Local");
-            m_localGalleries.append(std::move(item));
         }
-    }
-    std::sort(m_localGalleries.begin(), m_localGalleries.end(),
-              [](const auto& a, const auto& b) { return naturalLess(a.title, b.title); });
-    rebuildModels();
+        std::sort(found.begin(), found.end(),
+                  [](const auto& a, const auto& b) { return naturalLess(a.title, b.title); });
+
+        if (!self) return;
+        QMetaObject::invokeMethod(self, [self, gen, found = std::move(found)]() mutable {
+            if (!self || self->m_localScanGen != gen) return;
+            self->m_localGalleries = std::move(found);
+            self->rebuildModels();
+        }, Qt::QueuedConnection);
+    });
 }
 
 void DownloadService::deleteLocalGallery(const QString& folderPath) {

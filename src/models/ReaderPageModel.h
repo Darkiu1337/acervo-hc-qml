@@ -52,6 +52,8 @@ public:
     void setSlots(const QList<ReaderPageSlot>& slotItems);
     void updatePageState(int pageIndex, const QString& imageUrl, const QString& status,
                          const QString& errorMsg, int w, int h, bool upscaled);
+    bool splitPageSlot(int pageIndex, const QString& firstHalf, const QString& secondHalf,
+                       int fullWidth, int fullHeight);
     int slotIndexForPage(int pageIndex) const;
 
 signals:

@@ -47,6 +47,7 @@ signals:
 
 private:
     void rebuildIndex();
+    void indexSingleEntry(const Gallery& g, int index);
     void save();
     void scheduleBackfill();
 
@@ -56,7 +57,8 @@ private:
     QList<Gallery> m_entries;
     QHash<qint64, int> m_gidToIndex;
     QHash<qint64, GalleryIdentity> m_identities;
-    QHash<QString, QList<qint64>> m_titleIndex; // comparable -> list of stored gids
+    QHash<QString, QList<qint64>> m_titleIndex;   // comparable -> list of stored gids
+    QHash<QString, QList<qint64>> m_creatorIndex; // folded creator -> list of stored gids
     mutable QHash<qint64, qint64> m_crossMatchedToSource;
     QHash<qint64, int> m_visuallyCheckedEpoch;
     int m_hashEpoch = 0;

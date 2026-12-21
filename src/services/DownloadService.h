@@ -117,6 +117,7 @@ private:
     void writeGalleryMetadata(const DownloadedGalleryRow& row);
     void startArchivePipeline(const DownloadedArchiveRow& row);
     void downloadArchiveZip(const DownloadedArchiveRow& row, const QString& zipUrl);
+    void refreshCoverCachesAsync();
 
     DatabaseManager* m_db = nullptr;
     SettingsManager* m_settings = nullptr;
@@ -138,8 +139,13 @@ private:
 
     QHash<qint64, DownloadedGalleryRow> m_galleries;
     QHash<qint64, int> m_galleryDoneCounts;
+    QHash<qint64, QString> m_galleryCoverPaths;
     QHash<qint64, DownloadedArchiveRow> m_archives;
+    QHash<qint64, QString> m_archiveCoverPaths;
+    QHash<qint64, int> m_archiveImageCounts;
     QList<DownloadDisplayItem> m_localGalleries;
+    quint64 m_localScanGen = 0;
+    quint64 m_coverRefreshGen = 0;
 
     QList<PendingImageTask> m_imageQueue;
     QSet<qint64> m_resolvingGalleries;

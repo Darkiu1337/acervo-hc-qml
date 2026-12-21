@@ -29,7 +29,10 @@ Rectangle {
         { id: "advanced", icon: "settings", labelKey: "settings.advanced" }
     ]
 
-    Component.onCompleted: detectedViewers = ExternalViewer.scanInstalledViewers()
+    Component.onCompleted: {
+        detectedViewers = ExternalViewer.scanInstalledViewers()
+        App.refreshImageCacheBytes()
+    }
 
     RowLayout {
         anchors.fill: parent

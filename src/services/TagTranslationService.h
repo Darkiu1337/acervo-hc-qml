@@ -3,6 +3,7 @@
 #include "../models/GalleryTypes.h"
 #include <QObject>
 #include <QVariantList>
+#include <atomic>
 
 namespace acervo {
 
@@ -26,13 +27,16 @@ public:
     QString lastTimestamp() const { return m_lastTimestamp; }
 
     void translateTags(QList<GalleryTag>& tags) const;
+    void translateGalleries(QList<Gallery>& galleries) const;
     Q_INVOKABLE QVariantList autocomplete(const QString& query, int limit = 25, int cursorPos = -1) const;
+    Q_INVOKABLE void requestAutocomplete(const QString& query, int limit = 12, int cursorPos = -1, const QString& requestTag = QString());
     Q_INVOKABLE void updateDatabase();
     Q_INVOKABLE void autoEnsureDatabase();
 
 signals:
     void statusChanged();
     void toastMessage(const QString& msg);
+    void autocompleteReady(const QString& requestTag, const QString& query, int cursorPos, const QVariantList& suggestions);
 
 private:
     void fetchTranslationsDb();
@@ -46,6 +50,7 @@ private:
     int m_pendingDownloads = 0;
     qint64 m_lastAutoAttemptMs = 0;
     QString m_lastTimestamp;
+    mutable std::atomic<quint64> m_acGeneration{0};
 };
 
 } // namespace acervo

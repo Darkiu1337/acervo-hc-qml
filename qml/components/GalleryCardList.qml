@@ -5,17 +5,33 @@ import "ui"
 
 Item {
     id: rowCard
-    property var galleryData: ({})
+    property string titleText: ""
+    property string coverUrl: ""
+    property string sourceName: "eh"
+    property string categoryText: ""
+    property string languageText: ""
+    property string uploaderText: ""
+    property string publishTimeText: ""
+    property int pageCount: 0
+    property real ratingValue: 0
+    property bool hasRated: false
+    property bool isFavorite: false
+    property int favoriteTagIndex: -1
+    property bool isDownloaded: false
+    property bool isExpunged: false
+    property bool isWatchedSeen: false
+    property int readProgress: 0
+    property var tagsList: []
     property bool fromWatched: false
-    signal openDetail(var item)
-    signal contextMenuRequested(var item, real x, real y)
+    signal openDetail()
+    signal contextMenuRequested(real x, real y)
 
-    readonly property int pages: galleryData.pageCount || 0
-    readonly property int progress: galleryData.readProgress || 0
-    readonly property color categoryTint: Theme.catColor(galleryData.category)
+    readonly property int pages: pageCount
+    readonly property int progress: readProgress
+    readonly property color categoryTint: Theme.catColor(categoryText)
 
     height: 146
-    opacity: Boolean(galleryData.isWatchedSeen) ? 0.54 : 1.0
+    opacity: isWatchedSeen ? 0.54 : 1.0
 
     Rectangle {
         anchors.fill: parent
@@ -43,7 +59,7 @@ Item {
 
                 Image {
                     anchors.fill: parent
-                    source: galleryData.coverUrl ? App.netImageUrl(galleryData.coverUrl, galleryData.source || "eh") : ""
+                    source: rowCard.coverUrl ? App.netImageUrl(rowCard.coverUrl, rowCard.sourceName || "eh") : ""
                     fillMode: Image.PreserveAspectCrop
                     asynchronous: true
                     mipmap: true
@@ -74,12 +90,12 @@ Item {
                     spacing: 10
 
                     Text {
-                        text: galleryData.title || ""
+                        text: rowCard.titleText
                         color: Theme.fgBright
                         font.family: Theme.fontSans
                         font.pixelSize: 13
                         font.weight: Font.DemiBold
-                        font.strikeout: Boolean(galleryData.isExpunged)
+                        font.strikeout: rowCard.isExpunged
                         elide: Text.ElideRight
                         maximumLineCount: 2
                         wrapMode: Text.Wrap
@@ -87,7 +103,7 @@ Item {
                     }
 
                     Rectangle {
-                        visible: (galleryData.category || "").length > 0
+                        visible: rowCard.categoryText.length > 0
                         Layout.preferredHeight: 22
                         Layout.preferredWidth: cRow.implicitWidth + 14
                         Layout.alignment: Qt.AlignTop
@@ -100,7 +116,7 @@ Item {
                             anchors.centerIn: parent
                             spacing: 5
                             Rectangle { width: 6; height: 6; radius: 3; color: rowCard.categoryTint; anchors.verticalCenter: parent.verticalCenter }
-                            Text { text: galleryData.category || ""; color: Theme.fgBright; font.family: Theme.fontSans; font.pixelSize: 11; font.weight: Font.Medium }
+                            Text { text: rowCard.categoryText; color: Theme.fgBright; font.family: Theme.fontSans; font.pixelSize: 11; font.weight: Font.Medium }
                         }
                     }
                 }
@@ -110,8 +126,8 @@ Item {
                     spacing: 10
 
                     Text {
-                        visible: (galleryData.uploader || "").length > 0
-                        text: galleryData.uploader || ""
+                        visible: rowCard.uploaderText.length > 0
+                        text: rowCard.uploaderText
                         color: Theme.fgMuted
                         font.family: Theme.fontSans
                         font.pixelSize: 11
@@ -120,15 +136,15 @@ Item {
                     }
 
                     RatingStars {
-                        visible: (galleryData.rating || 0) > 0
-                        rating: galleryData.rating || 0
-                        userRated: Boolean(galleryData.hasRated)
+                        visible: rowCard.ratingValue > 0
+                        rating: rowCard.ratingValue
+                        userRated: rowCard.hasRated
                         starSize: 12
                     }
 
                     Text {
-                        visible: (galleryData.language || "").length > 0
-                        text: (galleryData.language || "").toUpperCase()
+                        visible: rowCard.languageText.length > 0
+                        text: rowCard.languageText.toUpperCase()
                         color: Theme.accent
                         font.family: Theme.fontMono
                         font.pixelSize: 10
@@ -144,14 +160,14 @@ Item {
                     }
 
                     AppIcon {
-                        visible: Boolean(galleryData.isFavorite)
+                        visible: rowCard.isFavorite
                         name: "heart-filled"
                         size: 12
-                        color: galleryData.favoriteTagIndex >= 0 ? Theme.favColor(galleryData.favoriteTagIndex) : Theme.red
+                        color: rowCard.favoriteTagIndex >= 0 ? Theme.favColor(rowCard.favoriteTagIndex) : Theme.red
                     }
 
                     AppIcon {
-                        visible: Boolean(galleryData.isDownloaded)
+                        visible: rowCard.isDownloaded
                         name: "download"
                         size: 12
                         color: Theme.green
@@ -160,7 +176,7 @@ Item {
                     Item { Layout.fillWidth: true }
 
                     Text {
-                        text: galleryData.publishTime || ""
+                        text: rowCard.publishTimeText
                         color: Theme.muted
                         font.family: Theme.fontMono
                         font.pixelSize: 10
@@ -175,7 +191,7 @@ Item {
                     spacing: 4
 
                     Repeater {
-                        model: (galleryData.tags || []).slice(0, 10)
+                        model: (rowCard.tagsList || []).slice(0, 10)
                         delegate: TagChip {
                             ns: modelData.ns || ""
                             label: modelData.translatedKey || modelData.key || ""
@@ -197,9 +213,9 @@ Item {
             onClicked: function(mouse) {
                 if (mouse.button === Qt.RightButton) {
                     var p = mapToItem(null, mouse.x, mouse.y)
-                    rowCard.contextMenuRequested(rowCard.galleryData, p.x, p.y)
+                    rowCard.contextMenuRequested(p.x, p.y)
                 } else {
-                    rowCard.openDetail(rowCard.galleryData)
+                    rowCard.openDetail()
                 }
             }
         }

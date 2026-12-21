@@ -8,6 +8,7 @@
 #include <QString>
 #include <QTimer>
 #include <QVariantList>
+#include <atomic>
 #include <functional>
 
 namespace acervo {
@@ -82,6 +83,7 @@ private:
 
     QString findEngineExecutable(const QString& engine) const;
     QString findModelDirectory(int modelIndex) const;
+    void invalidatePathCaches();
     QString cacheKeyFor(const QString& sourceKey, int modelIdx, int denoise, int scale, int w, int h) const;
     void pruneDiskCache();
     void pumpJobs();
@@ -109,6 +111,9 @@ private:
     int m_diskWritesSincePrune = 0;
     QTimer m_settleTimer;
     QTimer m_breatherTimer;
+    mutable QHash<QString, QString> m_cachedEnginePaths;
+    mutable QHash<int, QString> m_cachedModelDirs;
+    std::atomic<bool> m_pruning{false};
 };
 
 } // namespace acervo

@@ -22,13 +22,14 @@ Item {
                                             : null
 
     function clearSuggestions() {
+        acDebounceTimer.stop()
         suggestions = []
         showSuggestions = false
         selectedIndex = 0
         userNavigated = false
     }
 
-    function refreshSuggestions() {
+    function refreshSuggestions(immediate) {
         if (applyingSuggestion) return
         var txt = searchField.text || ""
         var pos = searchField.cursorPosition
@@ -36,22 +37,44 @@ Item {
             if (TagTranslation.tagCount === 0 || TagTranslation.tagCountIndex === 0) {
                 TagTranslation.autoEnsureDatabase()
             }
-            var list = TagTranslation.autocomplete(txt, 12, pos)
-            suggestions = list
-            selectedIndex = 0
-            userNavigated = false
-            showSuggestions = list.length > 0
-            if (showSuggestions) showSyntaxGuide = false
+            if (immediate) {
+                acDebounceTimer.stop()
+                TagTranslation.requestAutocomplete(txt, 12, pos, "search")
+            } else {
+                acDebounceTimer.restart()
+            }
         } else {
             clearSuggestions()
         }
     }
 
+    Timer {
+        id: acDebounceTimer
+        interval: 120
+        onTriggered: {
+            if (searchView.applyingSuggestion) return
+            var txt = searchField.text || ""
+            var pos = searchField.cursorPosition
+            if (txt.length >= 1 && pos >= 1) {
+                TagTranslation.requestAutocomplete(txt, 12, pos, "search")
+            }
+        }
+    }
+
     Connections {
         target: TagTranslation
+        function onAutocompleteReady(tag, query, cursorPos, list) {
+            if (tag !== "search" || searchView.applyingSuggestion) return
+            if (query !== (searchField.text || "") || cursorPos !== searchField.cursorPosition) return
+            searchView.suggestions = list
+            searchView.selectedIndex = 0
+            searchView.userNavigated = false
+            searchView.showSuggestions = list.length > 0
+            if (searchView.showSuggestions) searchView.showSyntaxGuide = false
+        }
         function onStatusChanged() {
             if (searchField.inputActiveFocus && (searchField.text || "").length >= 1 && !searchView.applyingSuggestion) {
-                searchView.refreshSuggestions()
+                searchView.refreshSuggestions(false)
             }
         }
     }
@@ -73,7 +96,7 @@ Item {
         searchField.forceInputFocus()
         applyingSuggestion = false
         if (isNs) {
-            refreshSuggestions()
+            refreshSuggestions(true)
         } else {
             clearSuggestions()
         }
@@ -110,7 +133,7 @@ Item {
         searchField.setTextAndCursor(cur + sep + (exclude ? "-" : "") + ns + ":", (cur + sep + (exclude ? "-" : "") + ns + ":").length)
         searchView.showSyntaxGuide = false
         searchField.forceInputFocus()
-        searchView.refreshSuggestions()
+        searchView.refreshSuggestions(true)
     }
 
     function insertRawSnippet(snippet) {

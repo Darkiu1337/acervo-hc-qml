@@ -18,6 +18,8 @@
 #include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QPointer>
+#include <QtConcurrent>
 
 namespace acervo {
 
@@ -282,17 +284,7 @@ void ReaderController::openLocalFiles(qint64 gid, const QString& title, const QS
         pe.localPath = filePaths.at(i);
         pe.thumbProviderUrl = AcervoImageProvider::makeFileUrl(pe.localPath);
         pe.status = QStringLiteral("ready");
-        QImageReader ir(pe.localPath);
-        ir.setDecideFormatFromContent(true);
-        ir.setAutoTransform(true);
-        const QSize sz = ir.size();
-        if (sz.isValid()) {
-            const bool swapDims = (ir.transformation() & QImageIOHandler::TransformationRotate90) != 0;
-            pe.width = swapDims ? sz.height() : sz.width();
-            pe.height = swapDims ? sz.width() : sz.height();
-            pe.isSpread = (pe.width > pe.height);
-            if (pe.isSpread) m_spreadPages.insert(i);
-        }
+        pe.isSpread = m_spreadPages.contains(i);
     }
 
     int target = startPage;
@@ -320,6 +312,57 @@ void ReaderController::openLocalFiles(qint64 gid, const QString& title, const QS
     emit activeSlotChanged();
 
     preloadAround(m_currentPage);
+
+    // Probe image dimensions off the main thread so opening large local galleries is instant
+    const int gen = m_generation;
+    const int focusIdx = m_currentPage;
+    QPointer<ReaderController> self(this);
+    (void)QtConcurrent::run([self, gen, filePaths, focusIdx]() {
+        struct DimResult { int index; int w; int h; };
+        QList<int> order;
+        order.reserve(filePaths.size());
+        const int total = static_cast<int>(filePaths.size());
+        const int start = qBound(0, focusIdx, qMax(0, total - 1));
+        for (int i = start; i < total; ++i) order.append(i);
+        for (int i = start - 1; i >= 0; --i) order.append(i);
+
+        QList<DimResult> results;
+        results.reserve(total);
+        for (int idx : order) {
+            if (!self || self->m_generation != gen) return;
+            QImageReader ir(filePaths.at(idx));
+            ir.setDecideFormatFromContent(true);
+            ir.setAutoTransform(true);
+            const QSize sz = ir.size();
+            if (sz.isValid()) {
+                const bool swapDims = (ir.transformation() & QImageIOHandler::TransformationRotate90) != 0;
+                results.append({idx, swapDims ? sz.height() : sz.width(), swapDims ? sz.width() : sz.height()});
+            }
+        }
+
+        if (!self) return;
+        QMetaObject::invokeMethod(self, [self, gen, results]() {
+            if (!self || self->m_generation != gen) return;
+            bool anySpreadChanged = false;
+            for (const auto& r : results) {
+                if (r.index < 0 || r.index >= self->m_pages.size()) continue;
+                auto& pe = self->m_pages[r.index];
+                pe.width = r.w;
+                pe.height = r.h;
+                const bool nowSpread = (r.w > r.h);
+                if (nowSpread != pe.isSpread) {
+                    pe.isSpread = nowSpread;
+                    if (nowSpread) self->m_spreadPages.insert(r.index);
+                    else self->m_spreadPages.remove(r.index);
+                    anySpreadChanged = true;
+                }
+                self->m_pageModel.updatePageState(r.index, QString(), pe.status, pe.error, r.w, r.h, !pe.upscaledPath.isEmpty());
+            }
+            if (anySpreadChanged && self->m_settings && (self->m_settings->splitWidePages() || self->isDoubleColumn())) {
+                self->rebuildSlots();
+            }
+        }, Qt::QueuedConnection);
+    });
 }
 
 void ReaderController::close() {
@@ -668,7 +711,31 @@ void ReaderController::ensurePageLoaded(int pageIndex, bool forceReload) {
             if (nowSpread != p.isSpread) {
                 p.isSpread = nowSpread;
                 if (nowSpread) m_spreadPages.insert(pageIndex);
-                if (m_settings && (m_settings->splitWidePages() || isDoubleColumn())) {
+                if (m_settings && m_settings->splitWidePages() && !isDoubleColumn() && nowSpread) {
+                    const bool reverseSplit = m_settings->reverseSplitWidePages();
+                    const bool firstHalfRight = (isRtl() || isVertical()) ? !reverseSplit : reverseSplit;
+                    const QString h1 = firstHalfRight ? QStringLiteral("right") : QStringLiteral("left");
+                    const QString h2 = firstHalfRight ? QStringLiteral("left") : QStringLiteral("right");
+                    QString prevHalf;
+                    if (m_currentSlot >= 0 && m_currentSlot < m_pageModel.slotsList().size()) {
+                        prevHalf = m_pageModel.slotsList().at(m_currentSlot).splitHalf;
+                    }
+                    if (!m_pageModel.splitPageSlot(pageIndex, h1, h2, w, h)) {
+                        rebuildSlots();
+                    } else {
+                        const auto& sl = m_pageModel.slotsList();
+                        for (int i = 0; i < sl.size(); ++i) {
+                            if (sl.at(i).pageIndex == m_currentPage && (prevHalf.isEmpty() || sl.at(i).splitHalf == prevHalf)) {
+                                if (m_currentSlot != i) {
+                                    m_currentSlot = i;
+                                    emit currentPageChanged();
+                                    emit activeSlotChanged();
+                                }
+                                break;
+                            }
+                        }
+                    }
+                } else if (m_settings && (m_settings->splitWidePages() || isDoubleColumn())) {
                     rebuildSlots();
                 }
             }
@@ -676,40 +743,75 @@ void ReaderController::ensurePageLoaded(int pageIndex, bool forceReload) {
 
         // Pre-download image bytes to disk cache so QML display + neural upscale are instant
         if (m_imageCache) {
-            m_imageCache->fetchToDisk(imgUrl, m_source, [this, gen, pageIndex, imgUrl](bool ok, const QString& diskPath, const QString& err) {
-                if (gen != m_generation || pageIndex >= m_pages.size()) return;
-                auto& p2 = m_pages[pageIndex];
+            QPointer<ReaderController> self(this);
+            m_imageCache->fetchToDisk(imgUrl, m_source, [self, gen, pageIndex, imgUrl](bool ok, const QString& diskPath, const QString& err) {
+                if (!self || gen != self->m_generation || pageIndex >= self->m_pages.size()) return;
+                auto& p2 = self->m_pages[pageIndex];
                 if (!ok) {
                     p2.status = QStringLiteral("error");
                     p2.error = err.isEmpty() ? QStringLiteral("Falha ao baixar imagem") : err;
-                    m_pageModel.updatePageState(pageIndex, {}, p2.status, p2.error, p2.width, p2.height, false);
+                    self->m_pageModel.updatePageState(pageIndex, {}, p2.status, p2.error, p2.width, p2.height, false);
                     return;
                 }
                 p2.localPath = diskPath;
                 p2.status = QStringLiteral("ready");
-                QImageReader ir(diskPath);
-                ir.setDecideFormatFromContent(true);
-                ir.setAutoTransform(true);
-                const QSize sz = ir.size();
-                bool spreadChanged = false;
-                if (sz.isValid()) {
+                self->m_pageModel.updatePageState(pageIndex, AcervoImageProvider::makeFileUrl(diskPath),
+                                                  p2.status, {}, p2.width, p2.height, false);
+                self->requestNeuralIfNeeded(pageIndex);
+
+                // Probe actual image dimensions off the main thread
+                (void)QtConcurrent::run([self, gen, pageIndex, diskPath]() {
+                    QImageReader ir(diskPath);
+                    ir.setDecideFormatFromContent(true);
+                    ir.setAutoTransform(true);
+                    const QSize sz = ir.size();
+                    if (!sz.isValid() || !self) return;
                     const bool swapDims = (ir.transformation() & QImageIOHandler::TransformationRotate90) != 0;
-                    p2.width = swapDims ? sz.height() : sz.width();
-                    p2.height = swapDims ? sz.width() : sz.height();
-                    const bool nowSpread = (p2.width > p2.height);
-                    if (nowSpread != p2.isSpread) {
-                        p2.isSpread = nowSpread;
-                        if (nowSpread) m_spreadPages.insert(pageIndex);
-                        spreadChanged = true;
-                    }
-                }
-                if (spreadChanged && m_settings && (m_settings->splitWidePages() || isDoubleColumn())) {
-                    rebuildSlots();
-                } else {
-                    m_pageModel.updatePageState(pageIndex, AcervoImageProvider::makeFileUrl(diskPath),
-                                                p2.status, {}, p2.width, p2.height, false);
-                }
-                requestNeuralIfNeeded(pageIndex);
+                    const int rw = swapDims ? sz.height() : sz.width();
+                    const int rh = swapDims ? sz.width() : sz.height();
+                    QMetaObject::invokeMethod(self, [self, gen, pageIndex, rw, rh]() {
+                        if (!self || gen != self->m_generation || pageIndex >= self->m_pages.size()) return;
+                        auto& p3 = self->m_pages[pageIndex];
+                        p3.width = rw;
+                        p3.height = rh;
+                        const bool nowSpread = (rw > rh);
+                        if (nowSpread != p3.isSpread) {
+                            p3.isSpread = nowSpread;
+                            if (nowSpread) self->m_spreadPages.insert(pageIndex);
+                            if (self->m_settings && self->m_settings->splitWidePages() && !self->isDoubleColumn() && nowSpread) {
+                                const bool reverseSplit = self->m_settings->reverseSplitWidePages();
+                                const bool firstHalfRight = (self->isRtl() || self->isVertical()) ? !reverseSplit : reverseSplit;
+                                const QString h1 = firstHalfRight ? QStringLiteral("right") : QStringLiteral("left");
+                                const QString h2 = firstHalfRight ? QStringLiteral("left") : QStringLiteral("right");
+                                QString prevHalf;
+                                if (self->m_currentSlot >= 0 && self->m_currentSlot < self->m_pageModel.slotsList().size()) {
+                                    prevHalf = self->m_pageModel.slotsList().at(self->m_currentSlot).splitHalf;
+                                }
+                                if (!self->m_pageModel.splitPageSlot(pageIndex, h1, h2, rw, rh)) {
+                                    self->rebuildSlots();
+                                } else {
+                                    const auto& sl = self->m_pageModel.slotsList();
+                                    for (int i = 0; i < sl.size(); ++i) {
+                                        if (sl.at(i).pageIndex == self->m_currentPage && (prevHalf.isEmpty() || sl.at(i).splitHalf == prevHalf)) {
+                                            if (self->m_currentSlot != i) {
+                                                self->m_currentSlot = i;
+                                                emit self->currentPageChanged();
+                                                emit self->activeSlotChanged();
+                                            }
+                                            break;
+                                        }
+                                    }
+                                }
+                                return;
+                            }
+                            if (self->m_settings && (self->m_settings->splitWidePages() || self->isDoubleColumn())) {
+                                self->rebuildSlots();
+                                return;
+                            }
+                        }
+                        self->m_pageModel.updatePageState(pageIndex, QString(), p3.status, {}, rw, rh, !p3.upscaledPath.isEmpty());
+                    }, Qt::QueuedConnection);
+                });
             });
         }
     };
