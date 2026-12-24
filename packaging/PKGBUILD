@@ -1,10 +1,10 @@
 # Maintainer: Darkiu1337 <88014739+Darkiu1337@users.noreply.github.com>
-pkgname=acervo-hc-qml
+pkgname=acervo-dzk
 pkgver=2.3.0
 pkgrel=1
 pkgdesc="Leitor nativo C++20/Qt6-QML para E-Hentai/ExHentai, Xlecx e nhentai com tema Omarchy ao vivo e upscale neural Vulkan"
 arch=('x86_64')
-url="https://github.com/Darkiu1337/acervo-hc-qml"
+url="https://github.com/Darkiu1337/acervo-dzk"
 license=('Apache-2.0')
 depends=(
     'qt6-base'
@@ -31,7 +31,7 @@ optdepends=(
     'imv: visualizador externo leve para Wayland'
 )
 provides=('acervo-hc')
-conflicts=('acervo-hc')
+conflicts=('acervo-hc' 'acervo-hc-qml')
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
 sha256sums=('SKIP')
 

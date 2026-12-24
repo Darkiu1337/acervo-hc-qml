@@ -6,7 +6,7 @@
 
 **Fast, native Linux reader for E-Hentai/ExHentai, Xlecx, and nhentai — C++20, Qt 6 Quick, and Vulkan neural upscaling.**
 
-[![CI](https://img.shields.io/github/actions/workflow/status/Darkiu1337/acervo-hc-qml/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/Darkiu1337/acervo-hc-qml/actions)
+[![CI](https://img.shields.io/github/actions/workflow/status/Darkiu1337/acervo-dzk/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/Darkiu1337/acervo-dzk/actions)
 [![Stack](https://img.shields.io/badge/stack-C%2B%2B20%20%C2%B7%20Qt%206%20%C2%B7%20Vulkan-c8323c?style=flat-square)](#install)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-6e7681?style=flat-square)](LICENSE)
 
@@ -32,12 +32,12 @@
 ## Install
 
 ```sh
-git clone https://github.com/Darkiu1337/acervo-hc-qml.git
-cd acervo-hc-qml
+git clone https://github.com/Darkiu1337/acervo-dzk.git
+cd acervo-dzk
 ./install.sh
 ```
 
-Or use the **Arch package** ([`packaging/PKGBUILD`](packaging/PKGBUILD)) or download an **AppImage** from [Releases](https://github.com/Darkiu1337/acervo-hc-qml/releases/latest).
+Or use the **Arch package** ([`packaging/PKGBUILD`](packaging/PKGBUILD)) or download an **AppImage** from [Releases](https://github.com/Darkiu1337/acervo-dzk/releases/latest).
 
 <details>
 <summary><b>Dependencies & options</b></summary>
