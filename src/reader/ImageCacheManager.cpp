@@ -87,9 +87,34 @@ void ImageCacheManager::fetchToDisk(const QString& url, GallerySource source,
                           });
 }
 
+QImage ImageCacheManager::cachedImage(const QString& url, const QSize& targetSize) const {
+    if (url.isEmpty() || m_shuttingDown.load()) return {};
+    const QString norm = normalizeImageUrl(url);
+    const QString memKey = targetSize.isValid()
+                               ? QStringLiteral("%1@%2x%3").arg(norm).arg(targetSize.width()).arg(targetSize.height())
+                               : norm;
+    QMutexLocker lock(&m_memMutex);
+    if (QImage* hit = m_memCache.object(memKey)) {
+        return *hit;
+    }
+    return {};
+}
+
 void ImageCacheManager::fetchImage(const QString& url, GallerySource source,
                                    std::function<void(const QImage&, const QString&)> cb,
                                    const QSize& targetSize) {
+    fetchImageInternal(url, source, std::move(cb), targetSize, false);
+}
+
+void ImageCacheManager::fetchImageOffThread(const QString& url, GallerySource source,
+                                            std::function<void(const QImage&, const QString&)> cb,
+                                            const QSize& targetSize) {
+    fetchImageInternal(url, source, std::move(cb), targetSize, true);
+}
+
+void ImageCacheManager::fetchImageInternal(const QString& url, GallerySource source,
+                                           std::function<void(const QImage&, const QString&)> cb,
+                                           const QSize& targetSize, bool offThread) {
     if (url.isEmpty() || m_shuttingDown.load()) {
         if (cb) cb(QImage(), {});
         return;
@@ -105,25 +130,40 @@ void ImageCacheManager::fetchImage(const QString& url, GallerySource source,
         if (QImage* hit = m_memCache.object(memKey)) {
             QImage copy = *hit;
             lock.unlock();
-            if (cb) cb(copy, QString());
+            if (cb) {
+                if (offThread && QThread::currentThread() == thread()) {
+                    (void)QtConcurrent::run([cb = std::move(cb), copy = std::move(copy)]() {
+                        cb(copy, QString());
+                    });
+                } else {
+                    cb(copy, QString());
+                }
+            }
             return;
         }
     }
 
     // Coalesce concurrent decode requests for the same memKey (e.g. 20-40 sprites on one EH sheet)
-    if (m_inflightDecodes.contains(memKey)) {
-        m_inflightDecodes[memKey].append(std::move(cb));
-        return;
+    {
+        QMutexLocker dlock(&m_decodeMutex);
+        if (m_inflightDecodes.contains(memKey)) {
+            m_inflightDecodes[memKey].append({std::move(cb), offThread});
+            return;
+        }
+        m_inflightDecodes.insert(memKey, {{std::move(cb), offThread}});
     }
-    m_inflightDecodes.insert(memKey, {std::move(cb)});
 
     QPointer<ImageCacheManager> self(this);
     fetchToDisk(norm, source, [self, norm, memKey, targetSize](bool ok, const QString& path, const QString&) {
         if (!self || self->m_shuttingDown.load()) return;
         if (!ok || path.isEmpty()) {
-            const auto waiters = self->m_inflightDecodes.take(memKey);
-            for (const auto& fn : waiters) {
-                if (fn) fn(QImage(), {});
+            QList<DecodeWaiter> waiters;
+            {
+                QMutexLocker dlock(&self->m_decodeMutex);
+                waiters = self->m_inflightDecodes.take(memKey);
+            }
+            for (const auto& w : waiters) {
+                if (w.cb) w.cb(QImage(), {});
             }
             return;
         }
@@ -142,20 +182,38 @@ void ImageCacheManager::fetchImage(const QString& url, GallerySource source,
             if (img.isNull()) {
                 // Evict corrupt/truncated disk file so future retries re-download cleanly
                 QFile::remove(path);
+            } else {
+                const int kb = qMax(1, static_cast<int>(img.sizeInBytes() / 1024));
+                QMutexLocker lock(&self->m_memMutex);
+                self->m_memCache.insert(memKey, new QImage(img), kb);
+                self->m_memKeysByNorm[norm].insert(memKey);
             }
-            QMetaObject::invokeMethod(self, [self, norm, memKey, img, path]() {
-                if (!self || self->m_shuttingDown.load()) return;
-                if (!img.isNull()) {
-                    const int kb = qMax(1, static_cast<int>(img.sizeInBytes() / 1024));
-                    QMutexLocker lock(&self->m_memMutex);
-                    self->m_memCache.insert(memKey, new QImage(img), kb);
-                    self->m_memKeysByNorm[norm].insert(memKey);
+
+            QList<DecodeWaiter> waiters;
+            {
+                QMutexLocker dlock(&self->m_decodeMutex);
+                waiters = self->m_inflightDecodes.take(memKey);
+            }
+
+            QList<std::function<void(const QImage&, const QString&)>> guiWaiters;
+            for (const auto& w : waiters) {
+                if (!w.cb) continue;
+                if (w.offThread) {
+                    // Deliver directly on decode worker thread (e.g. sprite crop / split half)
+                    w.cb(img, path);
+                } else {
+                    guiWaiters.append(w.cb);
                 }
-                const auto waiters = self->m_inflightDecodes.take(memKey);
-                for (const auto& fn : waiters) {
-                    if (fn) fn(img, path);
-                }
-            }, Qt::QueuedConnection);
+            }
+
+            if (!guiWaiters.isEmpty() && self && !self->m_shuttingDown.load()) {
+                QMetaObject::invokeMethod(self, [self, guiWaiters = std::move(guiWaiters), img, path]() {
+                    if (!self || self->m_shuttingDown.load()) return;
+                    for (const auto& fn : guiWaiters) {
+                        if (fn) fn(img, path);
+                    }
+                }, Qt::QueuedConnection);
+            }
         });
     });
 }

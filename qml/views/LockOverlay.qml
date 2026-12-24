@@ -59,9 +59,9 @@ Popup {
         Rectangle {
             visible: Security.locked
             anchors.centerIn: parent
-            width: 360
+            width: Math.min(360, parent.width - 32)
             height: col.implicitHeight + 40
-            radius: Theme.rLg
+            radius: Theme.panelRadius
             color: Theme.bgRail
             border.width: 1
             border.color: Theme.borderStrong
@@ -73,7 +73,7 @@ Popup {
                 spacing: 14
 
                 AppIcon { name: "lock"; size: 28; color: Theme.accent; Layout.alignment: Qt.AlignHCenter }
-                Text { text: "Acervo H&C Bloqueado"; color: Theme.fgBright; font.pixelSize: 16; font.weight: Font.Bold; Layout.alignment: Qt.AlignHCenter }
+                Text { text: "Acervo H&C Bloqueado"; color: Theme.fgBright; font.family: Theme.fontSans; font.pixelSize: 16; font.weight: Font.Bold; Layout.alignment: Qt.AlignHCenter }
 
                 AppInput {
                     id: pwdInput
@@ -84,7 +84,7 @@ Popup {
                     onAccepted: lockRoot.attempt()
                 }
 
-                Text { visible: lockRoot.errMsg.length > 0; text: lockRoot.errMsg; color: Theme.red; font.pixelSize: 12; Layout.alignment: Qt.AlignHCenter }
+                Text { visible: lockRoot.errMsg.length > 0; text: lockRoot.errMsg; color: Theme.red; font.family: Theme.fontSans; font.pixelSize: 12; Layout.alignment: Qt.AlignHCenter }
 
                 AppButton { Layout.fillWidth: true; variant: "primary"; text: "Desbloquear"; onClicked: lockRoot.attempt() }
             }

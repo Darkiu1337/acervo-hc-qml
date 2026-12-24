@@ -1,6 +1,8 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import "../theme"
+import "ui"
 
 Rectangle {
     id: popup
@@ -21,8 +23,8 @@ Rectangle {
         return String(n)
     }
     height: implicitHeight
-    radius: Theme.rMd
-    color: Theme.bgElevated
+    radius: Theme.panelRadius
+    color: Theme.surfaceElevated
     border.width: 1
     border.color: Theme.accentBorder
     clip: true
@@ -46,132 +48,149 @@ Rectangle {
         anchors.fill: parent
         spacing: 0
 
-        ListView {
-            id: sugList
+        Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.margins: 5
-            model: popup.suggestions
-            clip: true
-            spacing: 2
-            boundsBehavior: Flickable.StopAtBounds
 
-            delegate: Rectangle {
-                readonly property bool isNs: Boolean(modelData.isNamespace)
-                readonly property bool isHint: Boolean(modelData.isHint)
-                readonly property bool isSelected: index === popup.selectedIndex
-                readonly property color nsTint: Theme.nsColor(modelData.ns)
-                width: sugList.width
-                height: 30
-                radius: Theme.rXs
-                color: isSelected
-                       ? Theme.activeFill
-                       : (sMa.containsMouse ? Theme.hoverFill : "transparent")
+            ListView {
+                id: sugList
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.left: parent.left
+                anchors.right: sugScroll.left
+                model: popup.suggestions
+                clip: true
+                pixelAligned: true
+                spacing: 2
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: sugScroll
 
-                // Active selection indicator bar
-                Rectangle {
-                    visible: isSelected
-                    anchors.left: parent.left
-                    anchors.top: parent.top
-                    anchors.bottom: parent.bottom
-                    anchors.topMargin: 5
-                    anchors.bottomMargin: 5
-                    width: 2
-                    radius: 1
-                    color: nsTint
-                }
+                delegate: Rectangle {
+                    readonly property bool isNs: Boolean(modelData.isNamespace)
+                    readonly property bool isHint: Boolean(modelData.isHint)
+                    readonly property bool isSelected: index === popup.selectedIndex
+                    readonly property color nsTint: Theme.nsColor(modelData.ns)
+                    width: sugList.width
+                    height: 30
+                    radius: Theme.rXs
+                    color: isSelected
+                           ? Theme.ghostPressed
+                           : (sMa.containsMouse ? Theme.surfaceHover : Qt.rgba(Theme.fg.r, Theme.fg.g, Theme.fg.b, 0))
 
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 8
-                    spacing: 8
-
+                    // Active selection indicator bar
                     Rectangle {
-                        width: 6
-                        height: 6
-                        radius: 3
+                        visible: isSelected
+                        anchors.left: parent.left
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        anchors.topMargin: 5
+                        anchors.bottomMargin: 5
+                        width: 2
+                        radius: 1
                         color: nsTint
                     }
 
-                    Text {
-                        text: isNs
-                              ? (modelData.key ? (modelData.ns + ":" + modelData.key) : (modelData.ns + ":"))
-                              : (modelData.ns + ":" + modelData.key)
-                        color: isNs ? nsTint : Theme.fgBright
-                        font.family: Theme.fontMono
-                        font.pixelSize: 12
-                        font.weight: (isNs || isSelected) ? Font.DemiBold : Font.Normal
-                    }
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 8
+                        spacing: 8
 
-                    Rectangle {
-                        visible: isNs && !isHint && (modelData.alias || "").length > 0
-                        height: 16
-                        width: aliasLbl.implicitWidth + 8
-                        radius: Theme.rXs
-                        color: Qt.rgba(nsTint.r, nsTint.g, nsTint.b, 0.14)
-                        border.width: 1
-                        border.color: Qt.rgba(nsTint.r, nsTint.g, nsTint.b, 0.28)
-                        Text {
-                            id: aliasLbl
-                            anchors.centerIn: parent
-                            text: modelData.alias + ":"
+                        Rectangle {
+                            Layout.preferredWidth: 6
+                            Layout.preferredHeight: 6
+                            radius: 3
                             color: nsTint
-                            font.family: Theme.fontMono
-                            font.pixelSize: 9
                         }
-                    }
 
-                    Text {
-                        visible: (modelData.translatedKey || "").length > 0
-                        text: modelData.translatedKey
-                        color: isSelected ? Theme.fgLight : Theme.fgMuted
-                        font.pixelSize: 11
-                        Layout.fillWidth: true
-                        elide: Text.ElideRight
-                    }
-
-                    Item {
-                        visible: (modelData.translatedKey || "").length === 0
-                        Layout.fillWidth: true
-                    }
-
-                    Text {
-                        visible: (modelData.count || 0) > 0
-                        text: popup.formatCount(modelData.count)
-                        color: Theme.muted
-                        font.family: Theme.fontMono
-                        font.pixelSize: 10
-                    }
-
-                    Rectangle {
-                        visible: isSelected
-                        height: 17
-                        width: keyLbl.implicitWidth + 8
-                        radius: Theme.rXs
-                        color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.15)
-                        border.width: 1
-                        border.color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.35)
                         Text {
-                            id: keyLbl
-                            anchors.centerIn: parent
-                            text: "Tab"
-                            color: Theme.accent
+                            text: isNs
+                                  ? (modelData.key ? (modelData.ns + ":" + modelData.key) : (modelData.ns + ":"))
+                                  : (modelData.ns + ":" + modelData.key)
+                            color: isNs ? nsTint : Theme.fgBright
                             font.family: Theme.fontMono
-                            font.pixelSize: 9
-                            font.weight: Font.DemiBold
+                            font.pixelSize: 12
+                            font.weight: (isNs || isSelected) ? Font.DemiBold : Font.Normal
+                        }
+
+                        Rectangle {
+                            visible: isNs && !isHint && (modelData.alias || "").length > 0
+                            Layout.preferredHeight: 16
+                            Layout.preferredWidth: aliasLbl.implicitWidth + 8
+                            radius: Theme.rXs
+                            color: Qt.rgba(nsTint.r, nsTint.g, nsTint.b, 0.14)
+                            border.width: 1
+                            border.color: Qt.rgba(nsTint.r, nsTint.g, nsTint.b, 0.28)
+                            Text {
+                                id: aliasLbl
+                                anchors.centerIn: parent
+                                text: modelData.alias + ":"
+                                color: nsTint
+                                font.family: Theme.fontMono
+                                font.pixelSize: 9
+                            }
+                        }
+
+                        Text {
+                            visible: (modelData.translatedKey || "").length > 0
+                            text: modelData.translatedKey
+                            color: isSelected ? Theme.fgLight : Theme.fgMuted
+                            font.family: Theme.fontSans
+                            font.pixelSize: 11
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                        }
+
+                        Item {
+                            visible: (modelData.translatedKey || "").length === 0
+                            Layout.fillWidth: true
+                        }
+
+                        Text {
+                            visible: (modelData.count || 0) > 0
+                            text: popup.formatCount(modelData.count)
+                            color: Theme.muted
+                            font.family: Theme.fontMono
+                            font.pixelSize: 10
+                        }
+
+                        Rectangle {
+                            visible: isSelected
+                            Layout.preferredHeight: 17
+                            Layout.preferredWidth: keyLbl.implicitWidth + 8
+                            radius: Theme.rXs
+                            color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.15)
+                            border.width: 1
+                            border.color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.35)
+                            Text {
+                                id: keyLbl
+                                anchors.centerIn: parent
+                                text: "Tab"
+                                color: Theme.accent
+                                font.family: Theme.fontMono
+                                font.pixelSize: 9
+                                font.weight: Font.DemiBold
+                            }
                         }
                     }
-                }
 
-                MouseArea {
-                    id: sMa
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onEntered: popup.itemHovered(index)
-                    onClicked: popup.itemAccepted(modelData)
+                    MouseArea {
+                        id: sMa
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        onEntered: popup.itemHovered(index)
+                        onClicked: popup.itemAccepted(modelData)
+                    }
                 }
+            }
+
+            AppScrollBar {
+                id: sugScroll
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.right: parent.right
             }
         }
 

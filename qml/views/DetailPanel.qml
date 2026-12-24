@@ -78,121 +78,125 @@ Rectangle {
                 anchors.centerIn: parent
                 text: Detail.error.length > 0 ? Detail.error : "Carregando metadados..."
                 color: Detail.error.length > 0 ? Theme.red : Theme.accent
+                font.family: Theme.fontSans
                 font.pixelSize: 12
             }
         }
 
-        Flickable {
-            id: flick
-            property bool showAllCommentsExpanded: false
+        Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            contentWidth: width
-            contentHeight: contentCol.implicitHeight + 28
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
 
-            Connections {
-                target: Detail
-                function onDetailChanged() {
-                    if (flick.lastGid !== (Detail.detail.gid || 0)) {
-                        flick.lastGid = Detail.detail.gid || 0
-                        flick.contentY = 0
-                        flick.showAllCommentsExpanded = false
+            Flickable {
+                id: flick
+                property bool showAllCommentsExpanded: false
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.left: parent.left
+                anchors.right: detailScroll.left
+                contentWidth: width
+                contentHeight: contentCol.implicitHeight + 28
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: detailScroll
+
+                Connections {
+                    target: Detail
+                    function onDetailChanged() {
+                        if (flick.lastGid !== (Detail.detail.gid || 0)) {
+                            flick.lastGid = Detail.detail.gid || 0
+                            flick.contentY = 0
+                            flick.showAllCommentsExpanded = false
+                        }
                     }
                 }
-            }
-            property var lastGid: 0
+                property var lastGid: 0
 
-            ScrollBar.vertical: ScrollBar {
-                policy: ScrollBar.AsNeeded
-                width: 8
-                contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Theme.borderNormal }
-                background: Rectangle { color: "transparent" }
-            }
-
-            ColumnLayout {
-                id: contentCol
-                width: flick.width - 32
-                x: 16
-                y: 16
-                spacing: 16
-
-                // Hero: Cover + Titles + Metadata
-                RowLayout {
-                    Layout.fillWidth: true
+                ColumnLayout {
+                    id: contentCol
+                    width: flick.width - 20
+                    x: 16
+                    y: 16
                     spacing: 16
 
-                    Rectangle {
-                        Layout.preferredWidth: 132
-                        Layout.preferredHeight: 188
-                        Layout.alignment: Qt.AlignTop
-                        radius: Theme.rMd
-                        color: Theme.bgDeep
-                        border.width: 1
-                        border.color: Theme.borderNormal
-                        clip: true
-
-                        Image {
-                            anchors.fill: parent
-                            source: d.coverUrl ? (d.coverUrl.startsWith("/") ? App.fileImageUrl(d.coverUrl) : App.netImageUrl(d.coverUrl, panel.src)) : ""
-                            fillMode: Image.PreserveAspectCrop
-                            asynchronous: true
-                            mipmap: true
-                        }
-                    }
-
-                    ColumnLayout {
+                    // Hero: Cover + Titles + Metadata
+                    RowLayout {
                         Layout.fillWidth: true
-                        Layout.alignment: Qt.AlignTop
-                        spacing: 7
+                        spacing: 16
 
-                        TextEdit {
-                            text: d.title || ""
-                            readOnly: true
-                            selectByMouse: true
-                            wrapMode: TextEdit.Wrap
-                            color: Theme.fgBright
-                            font.family: Theme.fontSans
-                            font.pixelSize: 15
-                            font.weight: Font.Bold
-                            Layout.fillWidth: true
-                        }
+                        Rectangle {
+                            Layout.preferredWidth: 132
+                            Layout.preferredHeight: 188
+                            Layout.alignment: Qt.AlignTop
+                            radius: Theme.rMd
+                            color: Theme.bgDeep
+                            border.width: 1
+                            border.color: Theme.borderNormal
+                            clip: true
 
-                        TextEdit {
-                            visible: (d.altTitle || "").length > 0
-                            text: d.altTitle || ""
-                            readOnly: true
-                            selectByMouse: true
-                            wrapMode: TextEdit.Wrap
-                            color: Theme.fgMuted
-                            font.family: Theme.fontSans
-                            font.pixelSize: 12
-                            Layout.fillWidth: true
-                        }
-
-                        Text {
-                            visible: (d.uploader || "").length > 0
-                            text: "Por " + (d.uploader || "")
-                            color: Theme.accent
-                            font.pixelSize: 12
-                            font.weight: Font.Medium
-                            elide: Text.ElideRight
-                            Layout.fillWidth: true
-                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Detail.searchUploader() }
-                        }
-
-                        Flow {
-                            Layout.fillWidth: true
-                            spacing: 8
-                            Rectangle {
-                                visible: (d.category || "").length > 0
-                                readonly property color catTint: Theme.catColor(d.category)
-                                height: 22; width: cTxt.implicitWidth + 14; radius: Theme.rXs
-                                color: Qt.rgba(catTint.r, catTint.g, catTint.b, 0.18)
-                                border.width: 1; border.color: Qt.rgba(catTint.r, catTint.g, catTint.b, 0.5)
-                                Text { id: cTxt; anchors.centerIn: parent; text: d.category || ""; color: Theme.fgBright; font.pixelSize: 11; font.weight: Font.DemiBold }
+                            Image {
+                                anchors.fill: parent
+                                source: d.coverUrl ? (d.coverUrl.startsWith("/") ? App.fileImageUrl(d.coverUrl) : App.netImageUrl(d.coverUrl, panel.src)) : ""
+                                fillMode: Image.PreserveAspectCrop
+                                asynchronous: true
+                                smooth: true
+                                mipmap: true
+                                sourceSize: Qt.size(360, 520)
                             }
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.alignment: Qt.AlignTop
+                            spacing: 7
+
+                            TextEdit {
+                                text: d.title || ""
+                                readOnly: true
+                                selectByMouse: true
+                                wrapMode: TextEdit.Wrap
+                                color: Theme.fgBright
+                                font.family: Theme.fontSans
+                                font.pixelSize: 15
+                                font.weight: Font.Bold
+                                Layout.fillWidth: true
+                            }
+
+                            TextEdit {
+                                visible: (d.altTitle || "").length > 0
+                                text: d.altTitle || ""
+                                readOnly: true
+                                selectByMouse: true
+                                wrapMode: TextEdit.Wrap
+                                color: Theme.fgMuted
+                                font.family: Theme.fontSans
+                                font.pixelSize: 12
+                                Layout.fillWidth: true
+                            }
+
+                            Text {
+                                visible: (d.uploader || "").length > 0
+                                text: "Por " + (d.uploader || "")
+                                color: Theme.accent
+                                font.family: Theme.fontSans
+                                font.pixelSize: 12
+                                font.weight: Font.Medium
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Detail.searchUploader() }
+                            }
+
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Rectangle {
+                                    visible: (d.category || "").length > 0
+                                    readonly property color catTint: Theme.catColor(d.category)
+                                    height: 22; width: cTxt.implicitWidth + 14; radius: Theme.rXs
+                                    color: Qt.rgba(catTint.r, catTint.g, catTint.b, 0.18)
+                                    border.width: 1; border.color: Qt.rgba(catTint.r, catTint.g, catTint.b, 0.5)
+                                    Text { id: cTxt; anchors.centerIn: parent; text: d.category || ""; color: Theme.fgBright; font.family: Theme.fontSans; font.pixelSize: 11; font.weight: Font.DemiBold }
+                                }
                             Text { visible: (d.language || "").length > 0; text: d.language; color: Theme.fgLight; font.family: Theme.fontMono; font.pixelSize: 11; height: 22; verticalAlignment: Text.AlignVCenter }
                             Text { visible: (d.pageCount || 0) > 0; text: d.pageCount + " págs"; color: Theme.fgLight; font.family: Theme.fontMono; font.pixelSize: 11; height: 22; verticalAlignment: Text.AlignVCenter }
                             Text { visible: (d.size || "").length > 0; text: d.size; color: Theme.fgMuted; font.family: Theme.fontMono; font.pixelSize: 11; height: 22; verticalAlignment: Text.AlignVCenter }
@@ -421,7 +425,7 @@ Rectangle {
                                 RowLayout {
                                     Layout.fillWidth: true
                                     spacing: 8
-                                    Text { text: modelData.username || "Anônimo"; color: Theme.accent; font.pixelSize: 11; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.maximumWidth: 180 }
+                                    Text { text: modelData.username || "Anônimo"; color: Theme.accent; font.family: Theme.fontSans; font.pixelSize: 11; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.maximumWidth: 180 }
                                     Text { text: modelData.time || ""; color: Theme.muted; font.family: Theme.fontMono; font.pixelSize: 10; elide: Text.ElideRight; Layout.fillWidth: true }
                                     Text { text: modelData.score || ""; color: Theme.fgMuted; font.family: Theme.fontMono; font.pixelSize: 10 }
                                     AppIcon {
@@ -438,6 +442,7 @@ Rectangle {
                                 Text {
                                     text: modelData.contentText || ""
                                     color: Theme.fgLight
+                                    font.family: Theme.fontSans
                                     font.pixelSize: 12
                                     wrapMode: Text.WordWrap
                                     Layout.fillWidth: true
@@ -479,10 +484,11 @@ Rectangle {
                                         Image {
                                             Layout.fillWidth: true; Layout.fillHeight: true
                                             source: App.netImageUrl(modelData.coverUrl, "nhentai")
-                                            fillMode: Image.PreserveAspectCrop; asynchronous: true; mipmap: true
+                                            fillMode: Image.PreserveAspectCrop; asynchronous: true; smooth: true; mipmap: true
+                                            sourceSize: Qt.size(220, 320)
                                         }
                                         Text {
-                                            text: modelData.title; color: Theme.fgLight; font.pixelSize: 10; elide: Text.ElideRight; maximumLineCount: 2; wrapMode: Text.Wrap
+                                            text: modelData.title; color: Theme.fgLight; font.family: Theme.fontSans; font.pixelSize: 10; elide: Text.ElideRight; maximumLineCount: 2; wrapMode: Text.Wrap
                                             Layout.fillWidth: true; Layout.margins: 5
                                         }
                                     }
@@ -558,6 +564,15 @@ Rectangle {
                         onClicked: Detail.loadMoreThumbnails()
                     }
                 }
+            }
+        }
+
+            AppScrollBar {
+                id: detailScroll
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.right: parent.right
+                anchors.rightMargin: 2
             }
         }
     }

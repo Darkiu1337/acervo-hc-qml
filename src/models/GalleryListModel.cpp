@@ -82,23 +82,32 @@ QVariant GalleryListModel::data(const QModelIndex& index, int role) const {
     }
 }
 
+void GalleryListModel::rebuildIndex() {
+    m_gidToRow.clear();
+    m_gidToRow.reserve(m_items.size());
+    for (int i = 0; i < m_items.size(); ++i) {
+        m_gidToRow.insert(m_items.at(i).gid, i);
+    }
+}
+
 void GalleryListModel::setItems(const QList<Gallery>& items) {
     beginResetModel();
     m_items = items;
+    rebuildIndex();
     endResetModel();
     emit countChanged();
 }
 
 void GalleryListModel::appendItems(const QList<Gallery>& items) {
     if (items.isEmpty()) return;
-    QSet<qint64> existing;
-    existing.reserve(m_items.size());
-    for (const auto& g : m_items) existing.insert(g.gid);
 
     QList<Gallery> unique;
+    unique.reserve(items.size());
+    QSet<qint64> batchSeen;
+    batchSeen.reserve(items.size());
     for (const auto& g : items) {
-        if (!existing.contains(g.gid)) {
-            existing.insert(g.gid);
+        if (!m_gidToRow.contains(g.gid) && !batchSeen.contains(g.gid)) {
+            batchSeen.insert(g.gid);
             unique.append(g);
         }
     }
@@ -107,6 +116,9 @@ void GalleryListModel::appendItems(const QList<Gallery>& items) {
     const int start = static_cast<int>(m_items.size());
     beginInsertRows(QModelIndex(), start, start + static_cast<int>(unique.size()) - 1);
     m_items.append(unique);
+    for (int k = 0; k < unique.size(); ++k) {
+        m_gidToRow.insert(unique.at(k).gid, start + k);
+    }
     endInsertRows();
     emit countChanged();
 }
@@ -117,6 +129,7 @@ void GalleryListModel::prependItems(const QList<Gallery>& items) {
     for (int i = static_cast<int>(items.size()) - 1; i >= 0; --i) {
         m_items.prepend(items.at(i));
     }
+    rebuildIndex();
     endInsertRows();
     emit countChanged();
 }
@@ -125,79 +138,87 @@ void GalleryListModel::clear() {
     if (m_items.isEmpty()) return;
     beginResetModel();
     m_items.clear();
+    m_gidToRow.clear();
     endResetModel();
     emit countChanged();
 }
 
 bool GalleryListModel::removeByGid(qint64 gid) {
-    for (int i = 0; i < m_items.size(); ++i) {
-        if (m_items[i].gid == gid) {
-            beginRemoveRows(QModelIndex(), i, i);
-            m_items.removeAt(i);
-            endRemoveRows();
-            emit countChanged();
-            return true;
-        }
+    const auto it = m_gidToRow.constFind(gid);
+    if (it == m_gidToRow.constEnd()) return false;
+    const int row = it.value();
+    if (row < 0 || row >= m_items.size()) return false;
+    beginRemoveRows(QModelIndex(), row, row);
+    m_items.removeAt(row);
+    m_gidToRow.remove(gid);
+    for (int j = row; j < m_items.size(); ++j) {
+        m_gidToRow.insert(m_items.at(j).gid, j);
     }
-    return false;
+    endRemoveRows();
+    emit countChanged();
+    return true;
 }
 
 void GalleryListModel::updateReadProgress(qint64 gid, int progress) {
-    for (int i = 0; i < m_items.size(); ++i) {
-        if (m_items[i].gid == gid && m_items[i].readProgress != progress) {
-            m_items[i].readProgress = progress;
-            const QModelIndex idx = index(i);
-            emit dataChanged(idx, idx, {ReadProgressRole});
-        }
+    const auto it = m_gidToRow.constFind(gid);
+    if (it == m_gidToRow.constEnd()) return;
+    const int i = it.value();
+    if (m_items[i].readProgress != progress) {
+        m_items[i].readProgress = progress;
+        const QModelIndex idx = index(i);
+        emit dataChanged(idx, idx, {ReadProgressRole});
     }
 }
 
 void GalleryListModel::updateAlreadyRead(qint64 gid, bool read) {
-    for (int i = 0; i < m_items.size(); ++i) {
-        if (m_items[i].gid == gid && m_items[i].isAlreadyRead != read) {
-            m_items[i].isAlreadyRead = read;
-            const QModelIndex idx = index(i);
-            emit dataChanged(idx, idx, {IsAlreadyReadRole});
-        }
+    const auto it = m_gidToRow.constFind(gid);
+    if (it == m_gidToRow.constEnd()) return;
+    const int i = it.value();
+    if (m_items[i].isAlreadyRead != read) {
+        m_items[i].isAlreadyRead = read;
+        const QModelIndex idx = index(i);
+        emit dataChanged(idx, idx, {IsAlreadyReadRole});
     }
 }
 
 void GalleryListModel::updateFavorite(qint64 gid, bool fav, int favIndex) {
-    for (int i = 0; i < m_items.size(); ++i) {
-        if (m_items[i].gid == gid) {
-            m_items[i].isFavorite = fav;
-            m_items[i].favoriteTagIndex = favIndex;
-            const QModelIndex idx = index(i);
-            emit dataChanged(idx, idx, {IsFavoriteRole, FavoriteTagIndexRole});
-        }
-    }
+    const auto it = m_gidToRow.constFind(gid);
+    if (it == m_gidToRow.constEnd()) return;
+    const int i = it.value();
+    m_items[i].isFavorite = fav;
+    m_items[i].favoriteTagIndex = favIndex;
+    const QModelIndex idx = index(i);
+    emit dataChanged(idx, idx, {IsFavoriteRole, FavoriteTagIndexRole});
 }
 
 void GalleryListModel::updateWatchedSeen(qint64 gid, bool seen) {
-    for (int i = 0; i < m_items.size(); ++i) {
-        if (m_items[i].gid == gid && m_items[i].isWatchedSeen != seen) {
-            m_items[i].isWatchedSeen = seen;
-            const QModelIndex idx = index(i);
-            emit dataChanged(idx, idx, {IsWatchedSeenRole});
-        }
+    const auto it = m_gidToRow.constFind(gid);
+    if (it == m_gidToRow.constEnd()) return;
+    const int i = it.value();
+    if (m_items[i].isWatchedSeen != seen) {
+        m_items[i].isWatchedSeen = seen;
+        const QModelIndex idx = index(i);
+        emit dataChanged(idx, idx, {IsWatchedSeenRole});
     }
 }
 
 void GalleryListModel::updateDownloaded(qint64 gid, bool downloaded) {
-    for (int i = 0; i < m_items.size(); ++i) {
-        if (m_items[i].gid == gid && m_items[i].isDownloaded != downloaded) {
-            m_items[i].isDownloaded = downloaded;
-            const QModelIndex idx = index(i);
-            emit dataChanged(idx, idx, {IsDownloadedRole});
-        }
+    const auto it = m_gidToRow.constFind(gid);
+    if (it == m_gidToRow.constEnd()) return;
+    const int i = it.value();
+    if (m_items[i].isDownloaded != downloaded) {
+        m_items[i].isDownloaded = downloaded;
+        const QModelIndex idx = index(i);
+        emit dataChanged(idx, idx, {IsDownloadedRole});
     }
 }
 
 std::optional<Gallery> GalleryListModel::findByGid(qint64 gid) const {
-    for (const auto& g : m_items) {
-        if (g.gid == gid) return g;
-    }
-    return std::nullopt;
+    const auto it = m_gidToRow.constFind(gid);
+    if (it == m_gidToRow.constEnd()) return std::nullopt;
+    const int i = it.value();
+    if (i < 0 || i >= m_items.size()) return std::nullopt;
+    return m_items.at(i);
 }
 
 } // namespace acervo

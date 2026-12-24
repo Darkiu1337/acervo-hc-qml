@@ -51,9 +51,9 @@ Rectangle {
             Rectangle {
                 visible: bar.subtitle.length > 0 && bar.width >= 680
                 height: 20
-                width: subLbl.implicitWidth + 12
-                radius: Theme.rXs
-                color: Theme.bgCard
+                width: subLbl.implicitWidth + 14
+                radius: Math.round(height / 2)
+                color: Theme.surfaceRecessed
                 border.width: 1
                 border.color: Theme.borderSubtle
                 anchors.verticalCenter: parent.verticalCenter
@@ -62,7 +62,7 @@ Rectangle {
                     id: subLbl
                     anchors.centerIn: parent
                     text: bar.subtitle
-                    color: Theme.fgMuted
+                    color: Theme.textSecondary
                     font.family: Theme.fontMono
                     font.pixelSize: 10
                 }
@@ -77,13 +77,13 @@ Rectangle {
             clip: true
         }
 
-        // View mode segmented control (Compact Grid / Detailed Grid / List)
+        // View mode recessed pill cluster (Compact Grid / Detailed Grid / List)
         Rectangle {
             visible: bar.showViewSwitcher
             Layout.preferredHeight: 30
-            Layout.preferredWidth: vmRow.implicitWidth + 4
-            radius: Theme.rSm
-            color: Theme.bgInput
+            Layout.preferredWidth: vmRow.implicitWidth + 6
+            radius: Theme.controlRadius
+            color: Theme.surfaceRecessed
             border.width: 1
             border.color: Theme.borderSubtle
 
@@ -103,14 +103,18 @@ Rectangle {
                                                           ? Settings.pageListModes[bar.pageKey]
                                                           : Settings.listMode
                         readonly property bool isSel: curMode === modelData.mode
-                        width: 28; height: 24; radius: Theme.rXs
-                        color: isSel ? Theme.bgElevated : (vmMa.containsMouse ? Theme.hoverFill : "transparent")
+                        width: 28; height: 24; radius: Math.max(3, Theme.controlRadius - 2)
+                        color: isSel
+                               ? Theme.surfaceElevated
+                               : (vmMa.containsMouse ? Theme.surfaceHover : Qt.rgba(Theme.fg.r, Theme.fg.g, Theme.fg.b, 0))
+                        border.width: isSel ? 1 : 0
+                        border.color: Theme.borderSubtle
 
                         AppIcon {
                             anchors.centerIn: parent
                             name: modelData.icon
                             size: 14
-                            color: isSel ? Theme.accent : (vmMa.containsMouse ? Theme.fgBright : Theme.fgMuted)
+                            color: isSel ? Theme.accent : (vmMa.containsMouse ? Theme.fgBright : Theme.textSecondary)
                         }
 
                         MouseArea {
@@ -133,7 +137,8 @@ Rectangle {
             visible: bar.showFilterButton
             compact: true
             iconName: "filter"
-            text: Theme.tr("action.filter")
+            text: bar.width < 680 ? "" : Theme.tr("action.filter")
+            tooltip: Theme.tr("action.filter")
             variant: bar.filterActive ? "accent-subtle" : "secondary"
             active: bar.filterActive
             onClicked: bar.filterRequested()
@@ -143,10 +148,14 @@ Rectangle {
         Rectangle {
             Layout.preferredWidth: 30
             Layout.preferredHeight: 30
-            radius: Theme.rSm
-            color: refMa.containsMouse ? Theme.bgElevated : Theme.bgCard
+            radius: Theme.controlRadius
+            scale: refMa.pressed ? 0.97 : 1.0
+            Behavior on scale { NumberAnimation { duration: 70; easing.type: Easing.OutCubic } }
+            color: refMa.pressed ? Theme.surfaceElevatedPressed : (refMa.containsMouse ? Theme.surfaceElevatedHover : Theme.surfaceElevated)
             border.width: 1
-            border.color: refMa.containsMouse ? Theme.borderStrong : Theme.borderNormal
+            border.color: refMa.containsMouse ? Theme.borderStrong : Theme.borderSubtle
+            Behavior on color { ColorAnimation { duration: 100; easing.type: Easing.OutCubic } }
+            Behavior on border.color { ColorAnimation { duration: 100; easing.type: Easing.OutCubic } }
 
             AppIcon {
                 anchors.centerIn: parent

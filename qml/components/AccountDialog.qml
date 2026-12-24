@@ -72,7 +72,7 @@ DialogShell {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 8
-                    Rectangle { width: 8; height: 8; radius: 4; color: Cookies.ehLoggedIn ? Theme.green : Theme.muted }
+                    Rectangle { Layout.preferredWidth: 8; Layout.preferredHeight: 8; radius: 4; color: Cookies.ehLoggedIn ? Theme.green : Theme.muted }
                     Text {
                         text: Cookies.ehLoggedIn
                               ? ("Conectado: " + (Cookies.ehUserName || ("ID " + Cookies.ehMemberId)) + (Cookies.hasIgneous ? "  [EX OK]" : "  [Sem igneous]"))
@@ -213,7 +213,7 @@ DialogShell {
                 anchors.leftMargin: 10
                 anchors.rightMargin: 10
                 spacing: 8
-                Rectangle { width: 8; height: 8; radius: 4; color: Cookies.xlecxLoggedIn ? Theme.green : Theme.muted }
+                Rectangle { Layout.preferredWidth: 8; Layout.preferredHeight: 8; radius: 4; color: Cookies.xlecxLoggedIn ? Theme.green : Theme.muted }
                 Text {
                     text: Cookies.xlecxLoggedIn ? ("Xlecx conectado: " + (Cookies.xlecxUserName || "Sessão ativa")) : "Xlecx: visitante (posts restritos bloqueados)"
                     color: Cookies.xlecxLoggedIn ? Theme.green : Theme.fgMuted

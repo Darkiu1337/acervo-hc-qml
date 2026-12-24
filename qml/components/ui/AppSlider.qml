@@ -42,7 +42,7 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         height: 4
         radius: 2
-        color: Theme.bgInput
+        color: Theme.surfaceRecessed
         border.width: 1
         border.color: Theme.borderSubtle
 

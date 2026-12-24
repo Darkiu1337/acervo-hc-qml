@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: Build and test (Arch Linux)
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install system dependencies
+        run: |
+          pacman -Syu --noconfirm --needed \
+            base-devel cmake ninja pkgconf git \
+            qt6-base qt6-declarative qt6-svg qt6-imageformats qt6-wayland \
+            sqlite libarchive zlib ttf-dejavu
+
+      - uses: actions/checkout@v4
+
+      - name: Build and test
+        run: QT_QPA_PLATFORM=offscreen ./bin/test -V

@@ -2,7 +2,9 @@
 
 #include <QColor>
 #include <QFileSystemWatcher>
+#include <QLocalSocket>
 #include <QObject>
+#include <QProcess>
 #include <QString>
 #include <QTimer>
 
@@ -15,6 +17,12 @@ class OmarchyTheme : public QObject {
     Q_PROPERTY(bool isDark READ isDark NOTIFY changed)
     Q_PROPERTY(QString customAccent READ customAccent WRITE setCustomAccent NOTIFY changed)
 
+    Q_PROPERTY(QString uiFont READ uiFont CONSTANT)
+    Q_PROPERTY(QString monoFont READ monoFont CONSTANT)
+    Q_PROPERTY(int radius READ radius NOTIFY changed)
+    Q_PROPERTY(int controlRadius READ controlRadius NOTIFY changed)
+    Q_PROPERTY(int panelRadius READ panelRadius NOTIFY changed)
+
     Q_PROPERTY(QColor background READ background NOTIFY changed)
     Q_PROPERTY(QColor darkBackground READ darkBackground NOTIFY changed)
     Q_PROPERTY(QColor darkerBackground READ darkerBackground NOTIFY changed)
@@ -26,8 +34,24 @@ class OmarchyTheme : public QObject {
     Q_PROPERTY(QColor brightForeground READ brightForeground NOTIFY changed)
 
     Q_PROPERTY(QColor accent READ accent NOTIFY changed)
+    Q_PROPERTY(QColor accentForeground READ accentForeground NOTIFY changed)
+    Q_PROPERTY(QColor dangerForeground READ dangerForeground NOTIFY changed)
     Q_PROPERTY(QColor selection READ selection NOTIFY changed)
     Q_PROPERTY(QColor muted READ muted NOTIFY changed)
+
+    // Precomputed unified Rune surface & color tokens
+    Q_PROPERTY(QColor surface READ surface NOTIFY changed)
+    Q_PROPERTY(QColor surfaceElevated READ surfaceElevated NOTIFY changed)
+    Q_PROPERTY(QColor surfaceElevatedHover READ surfaceElevatedHover NOTIFY changed)
+    Q_PROPERTY(QColor surfaceElevatedPressed READ surfaceElevatedPressed NOTIFY changed)
+    Q_PROPERTY(QColor surfaceRecessed READ surfaceRecessed NOTIFY changed)
+    Q_PROPERTY(QColor surfaceHover READ surfaceHover NOTIFY changed)
+    Q_PROPERTY(QColor ghostPressed READ ghostPressed NOTIFY changed)
+    Q_PROPERTY(QColor surfaceHighlight READ surfaceHighlight NOTIFY changed)
+    Q_PROPERTY(QColor borderSubtle READ borderSubtle NOTIFY changed)
+    Q_PROPERTY(QColor borderStrong READ borderStrong NOTIFY changed)
+    Q_PROPERTY(QColor textSecondary READ textSecondary NOTIFY changed)
+    Q_PROPERTY(QColor textMuted READ textMuted NOTIFY changed)
 
     Q_PROPERTY(QColor red READ red NOTIFY changed)
     Q_PROPERTY(QColor yellow READ yellow NOTIFY changed)
@@ -40,6 +64,7 @@ class OmarchyTheme : public QObject {
 
 public:
     explicit OmarchyTheme(QObject* parent = nullptr);
+    ~OmarchyTheme() override;
 
     QString themeMode() const { return m_themeMode; }
     void setThemeMode(const QString& mode);
@@ -49,6 +74,12 @@ public:
 
     QString themeName() const { return m_themeName; }
     bool isDark() const { return m_isDark; }
+
+    QString uiFont() const { return m_uiFont; }
+    QString monoFont() const { return m_monoFont; }
+    int radius() const { return m_radius; }
+    int controlRadius() const;
+    int panelRadius() const;
 
     QColor background() const { return m_background; }
     QColor darkBackground() const { return m_darkBackground; }
@@ -61,8 +92,23 @@ public:
     QColor brightForeground() const { return m_brightForeground; }
 
     QColor accent() const;
+    QColor accentForeground() const { return m_accentForeground; }
+    QColor dangerForeground() const { return m_dangerForeground; }
     QColor selection() const { return m_selection; }
     QColor muted() const { return m_muted; }
+
+    QColor surface() const { return m_surface; }
+    QColor surfaceElevated() const { return m_surfaceElevated; }
+    QColor surfaceElevatedHover() const { return m_surfaceElevatedHover; }
+    QColor surfaceElevatedPressed() const { return m_surfaceElevatedPressed; }
+    QColor surfaceRecessed() const { return m_surfaceRecessed; }
+    QColor surfaceHover() const { return m_surfaceHover; }
+    QColor ghostPressed() const { return m_ghostPressed; }
+    QColor surfaceHighlight() const { return m_surfaceHighlight; }
+    QColor borderSubtle() const { return m_borderSubtle; }
+    QColor borderStrong() const { return m_borderStrong; }
+    QColor textSecondary() const { return m_textSecondary; }
+    QColor textMuted() const { return m_textMuted; }
 
     QColor red() const { return m_red; }
     QColor yellow() const { return m_yellow; }
@@ -86,9 +132,22 @@ private:
     void applyBuiltInDark();
     void applyBuiltInLight();
     bool loadFromToml(const QString& path);
+    void recomputeDerivedColors();
+    void refreshRounding();
 
     QFileSystemWatcher m_watcher;
     QTimer m_debounceTimer;
+
+    QString m_uiFont;
+    QString m_monoFont;
+
+    QString m_hyprctl;
+    int m_radius = 0;
+    bool m_roundingAgain = false;
+    QProcess m_roundingProcess;
+    QTimer m_roundingTimeout;
+    QLocalSocket m_events;
+    QTimer m_reconnect;
 
     QString m_themeMode = QStringLiteral("dark");
     QString m_themeName = QStringLiteral("Acervo Crimson");
@@ -106,8 +165,23 @@ private:
     QColor m_brightForeground{QStringLiteral("#FFFFFF")};
 
     QColor m_accent{QStringLiteral("#C8323C")};
+    QColor m_accentForeground{QStringLiteral("#FFFFFF")};
+    QColor m_dangerForeground{QStringLiteral("#FFFFFF")};
     QColor m_selection{QStringLiteral("#1E1E1E")};
     QColor m_muted{QStringLiteral("#666666")};
+
+    QColor m_surface;
+    QColor m_surfaceElevated;
+    QColor m_surfaceElevatedHover;
+    QColor m_surfaceElevatedPressed;
+    QColor m_surfaceRecessed;
+    QColor m_surfaceHover;
+    QColor m_ghostPressed;
+    QColor m_surfaceHighlight;
+    QColor m_borderSubtle;
+    QColor m_borderStrong;
+    QColor m_textSecondary;
+    QColor m_textMuted;
 
     QColor m_red{QStringLiteral("#C8323C")};
     QColor m_yellow{QStringLiteral("#FFD600")};

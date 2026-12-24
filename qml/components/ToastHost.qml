@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
 import "../theme"
-import "ui"
 
 Item {
     id: host

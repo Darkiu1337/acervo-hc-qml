@@ -1,6 +1,7 @@
 import QtQuick
 import "../../theme"
 
+// DPR-aware cached vector icon backed by C++ SvgIconProvider.
 Item {
     id: ico
     property string name: ""
@@ -14,20 +15,22 @@ Item {
     height: size
 
     readonly property string hexNoHash: {
-        var s = String(color)
-        if (s.charAt(0) === "#") s = s.substring(1)
-        if (s.length === 8) s = s.substring(2) // strip alpha prefix from #aarrggbb for SVG stroke
-        return s
+        const ch = (v) => Math.max(0, Math.min(255, Math.round(v * 255))).toString(16).padStart(2, "0")
+        return ch(ico.color.r) + ch(ico.color.g) + ch(ico.color.b)
     }
+
+    readonly property int renderPx: Math.max(16, Math.round(ico.size * (Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1)))
 
     Image {
         anchors.fill: parent
-        sourceSize: Qt.size(ico.size * 2, ico.size * 2)
+        sourceSize: Qt.size(ico.renderPx, ico.renderPx)
         fillMode: Image.PreserveAspectFit
+        mipmap: true
         smooth: true
         cache: true
+        opacity: ico.color.a
         source: ico.name.length > 0
-                ? ("image://icon/" + ico.name + "/" + ico.hexNoHash + "/" + (ico.size * 2) + "/" + Math.round(ico.strokeWidth * 10))
+                ? ("image://icon/" + ico.name + "/" + ico.hexNoHash + "/" + ico.renderPx + "/" + Math.round(ico.strokeWidth * 10))
                 : ""
     }
 }

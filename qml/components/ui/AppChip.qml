@@ -12,13 +12,26 @@ Rectangle {
 
     implicitHeight: compact ? 24 : 28
     implicitWidth: row.implicitWidth + (compact ? 14 : 18)
-    radius: Theme.rSm
-    color: active ? Theme.accentSubtle : (ma.containsMouse ? Theme.hoverFill : Theme.bgCard)
+    radius: Theme.controlRadius
+    clip: true
+
+    // Flicker-free: opaque <-> opaque for inactive, same-RGB accent for active
+    color: {
+        if (active) {
+            return ma.pressed
+                   ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.28)
+                   : (ma.containsMouse ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.22)
+                                       : Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.14))
+        }
+        if (ma.pressed) return Theme.surfaceElevatedPressed
+        if (ma.containsMouse) return Theme.surfaceElevatedHover
+        return Theme.surfaceElevated
+    }
     border.width: 1
     border.color: active ? Theme.accentBorder : (ma.containsMouse ? Theme.borderStrong : Theme.borderSubtle)
 
-    Behavior on color { ColorAnimation { duration: 90; easing.type: Easing.OutCubic } }
-    Behavior on border.color { ColorAnimation { duration: 90; easing.type: Easing.OutCubic } }
+    Behavior on color { ColorAnimation { duration: 100; easing.type: Easing.OutCubic } }
+    Behavior on border.color { ColorAnimation { duration: 100; easing.type: Easing.OutCubic } }
 
     Row {
         id: row
@@ -36,16 +49,16 @@ Rectangle {
             visible: chip.iconName.length > 0
             name: chip.iconName
             size: 12
-            color: chip.active ? Theme.accent : Theme.fgMuted
+            color: chip.active ? Theme.accent : Theme.textSecondary
             anchors.verticalCenter: parent.verticalCenter
         }
 
         Text {
             text: chip.text
-            color: chip.active ? Theme.accent : (ma.containsMouse ? Theme.fgBright : Theme.fgLight)
+            color: chip.active ? Theme.accent : (ma.containsMouse ? Theme.fgBright : Theme.fg)
             font.family: Theme.fontSans
             font.pixelSize: chip.compact ? 11 : 12
-            font.weight: chip.active ? Font.DemiBold : Font.Normal
+            font.weight: chip.active ? Font.DemiBold : Font.Medium
             anchors.verticalCenter: parent.verticalCenter
         }
     }

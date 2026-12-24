@@ -227,7 +227,9 @@ Item {
 
                                     Rectangle {
                                         visible: Browse.searchTabs.length > 1
-                                        width: 18; height: 18; radius: Theme.rXs
+                                        Layout.preferredWidth: 18
+                                        Layout.preferredHeight: 18
+                                        radius: Theme.rXs
                                         color: xMa.containsMouse ? Theme.hoverFill : "transparent"
                                         AppIcon { anchors.centerIn: parent; name: "close"; size: 10; color: Theme.muted }
                                         MouseArea {
@@ -689,7 +691,7 @@ Item {
                                 anchors.leftMargin: 8; anchors.rightMargin: 8
                                 spacing: 6
 
-                                Rectangle { width: 6; height: 6; radius: 3; color: tint }
+                                Rectangle { Layout.preferredWidth: 6; Layout.preferredHeight: 6; radius: 3; color: tint }
                                 ColumnLayout {
                                     Layout.fillWidth: true
                                     spacing: 1

@@ -55,7 +55,7 @@ DialogShell {
                     anchors.leftMargin: 10
                     anchors.rightMargin: 10
                     spacing: 8
-                    Rectangle { width: 9; height: 9; radius: 5; color: Theme.favColor(index) }
+                    Rectangle { Layout.preferredWidth: 9; Layout.preferredHeight: 9; radius: 5; color: Theme.favColor(index) }
                     Text {
                         text: slotName
                         color: sel ? Theme.fgBright : Theme.fg

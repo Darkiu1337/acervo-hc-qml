@@ -43,6 +43,9 @@ Item {
         color: ma.containsMouse ? Theme.bgCardHover : Theme.bgCard
         border.width: 1
         border.color: ma.containsMouse ? Theme.accentBorder : Theme.borderSubtle
+        clip: true
+        Behavior on color { ColorAnimation { duration: 100; easing.type: Easing.OutCubic } }
+        Behavior on border.color { ColorAnimation { duration: 100; easing.type: Easing.OutCubic } }
 
         RowLayout {
             anchors.fill: parent
@@ -123,7 +126,9 @@ Item {
 
                 RowLayout {
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 0
                     spacing: 10
+                    clip: true
 
                     Text {
                         visible: rowCard.uploaderText.length > 0
@@ -132,7 +137,9 @@ Item {
                         font.family: Theme.fontSans
                         font.pixelSize: 11
                         elide: Text.ElideRight
-                        Layout.maximumWidth: 160
+                        Layout.maximumWidth: 150
+                        Layout.minimumWidth: 0
+                        Layout.fillWidth: true
                     }
 
                     RatingStars {
@@ -149,6 +156,8 @@ Item {
                         font.family: Theme.fontMono
                         font.pixelSize: 10
                         font.weight: Font.Bold
+                        elide: Text.ElideRight
+                        Layout.maximumWidth: 80
                     }
 
                     Text {
@@ -173,13 +182,16 @@ Item {
                         color: Theme.green
                     }
 
-                    Item { Layout.fillWidth: true }
+                    Item { Layout.fillWidth: true; Layout.minimumWidth: 0 }
 
                     Text {
+                        visible: rowCard.publishTimeText.length > 0
                         text: rowCard.publishTimeText
                         color: Theme.muted
                         font.family: Theme.fontMono
                         font.pixelSize: 10
+                        elide: Text.ElideRight
+                        Layout.minimumWidth: 0
                     }
                 }
 

@@ -14,10 +14,10 @@ Rectangle {
 
     implicitWidth: 108
     implicitHeight: 30
-    radius: Theme.rSm
-    color: Theme.bgInput
+    radius: Theme.controlRadius
+    color: Theme.surfaceRecessed
     border.width: 1
-    border.color: Theme.borderNormal
+    border.color: Theme.borderSubtle
 
     RowLayout {
         anchors.fill: parent
@@ -26,8 +26,8 @@ Rectangle {
         Rectangle {
             Layout.preferredWidth: 28
             Layout.fillHeight: true
-            radius: Theme.rSm
-            color: decMa.containsMouse && spin.value > spin.from ? Theme.hoverFill : "transparent"
+            radius: Theme.controlRadius
+            color: decMa.containsMouse && spin.value > spin.from ? Theme.surfaceHover : Qt.rgba(Theme.fg.r, Theme.fg.g, Theme.fg.b, 0)
             AppIcon { anchors.centerIn: parent; name: "minus"; size: 12; color: spin.value > spin.from ? Theme.fg : Theme.muted }
             MouseArea {
                 id: decMa
@@ -59,8 +59,8 @@ Rectangle {
         Rectangle {
             Layout.preferredWidth: 28
             Layout.fillHeight: true
-            radius: Theme.rSm
-            color: incMa.containsMouse && spin.value < spin.to ? Theme.hoverFill : "transparent"
+            radius: Theme.controlRadius
+            color: incMa.containsMouse && spin.value < spin.to ? Theme.surfaceHover : Qt.rgba(Theme.fg.r, Theme.fg.g, Theme.fg.b, 0)
             AppIcon { anchors.centerIn: parent; name: "plus"; size: 12; color: spin.value < spin.to ? Theme.fg : Theme.muted }
             MouseArea {
                 id: incMa

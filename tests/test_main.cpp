@@ -11,6 +11,7 @@
 #include "core/OmarchyTheme.h"
 #include "core/SecurityManager.h"
 #include "core/SettingsManager.h"
+#include "models/GalleryListModel.h"
 #include "models/GalleryTypes.h"
 #include "network/EHParser.h"
 #include "network/GoogleSyncClient.h"
@@ -791,6 +792,57 @@ private slots:
         const auto mavis = svc.autocomplete(QStringLiteral("mavis dracula"), 10);
         QCOMPARE(mavis.size(), 1);
         QCOMPARE(mavis.first().toMap().value(QStringLiteral("token")).toString(), QStringLiteral("character:\"mavis dracula$\""));
+    }
+
+    void testGalleryListModelIndexSync() {
+        GalleryListModel model;
+        auto makeG = [](qint64 gid, const QString& title) {
+            Gallery g;
+            g.gid = gid;
+            g.title = title;
+            return g;
+        };
+
+        model.setItems({makeG(10, QStringLiteral("A")), makeG(20, QStringLiteral("B"))});
+        QCOMPARE(model.count(), 2);
+        QVERIFY(model.findByGid(10).has_value());
+        QVERIFY(model.findByGid(20).has_value());
+
+        // Deduplicated append
+        model.appendItems({makeG(20, QStringLiteral("Dup")), makeG(30, QStringLiteral("C"))});
+        QCOMPARE(model.count(), 3);
+        QCOMPARE(model.findByGid(30)->title, QStringLiteral("C"));
+
+        // Prepend shifts existing rows
+        model.prependItems({makeG(5, QStringLiteral("Pre"))});
+        QCOMPARE(model.count(), 4);
+        QCOMPARE(model.data(model.index(0), GalleryListModel::GidRole).toLongLong(), 5LL);
+        QCOMPARE(model.data(model.index(3), GalleryListModel::GidRole).toLongLong(), 30LL);
+
+        // O(1) updates after prepend
+        model.updateReadProgress(30, 12);
+        model.updateAlreadyRead(20, true);
+        model.updateDownloaded(10, true);
+        model.updateFavorite(5, true, 3);
+        model.updateWatchedSeen(20, true);
+        QCOMPARE(model.findByGid(30)->readProgress, 12);
+        QVERIFY(model.findByGid(20)->isAlreadyRead);
+        QVERIFY(model.findByGid(20)->isWatchedSeen);
+        QVERIFY(model.findByGid(10)->isDownloaded);
+        QVERIFY(model.findByGid(5)->isFavorite);
+        QCOMPARE(model.findByGid(5)->favoriteTagIndex, 3);
+
+        // Removal shifts tail index accurately
+        QVERIFY(model.removeByGid(10));
+        QVERIFY(!model.removeByGid(10));
+        QVERIFY(!model.findByGid(10).has_value());
+        QCOMPARE(model.count(), 3);
+        model.updateReadProgress(30, 25);
+        QCOMPARE(model.findByGid(30)->readProgress, 25);
+
+        model.clear();
+        QCOMPARE(model.count(), 0);
+        QVERIFY(!model.findByGid(30).has_value());
     }
 };
 

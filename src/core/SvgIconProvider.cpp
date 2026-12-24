@@ -9,7 +9,7 @@
 namespace acervo {
 
 SvgIconProvider::SvgIconProvider() : QQuickImageProvider(QQuickImageProvider::Image) {
-    m_cache.setMaxCost(600);
+    m_cache.setMaxCost(1024); // ~1 MB of rendered crisp icons
 }
 
 QString SvgIconProvider::svgBodyFor(const QString& n, const QString& c) {
@@ -139,14 +139,15 @@ QImage SvgIconProvider::requestImage(const QString& id, QSize* size, const QSize
         QPainter painter(&img);
         painter.setRenderHint(QPainter::Antialiasing, true);
         painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-        renderer.render(&painter);
+        renderer.render(&painter, QRectF(0, 0, px, px));
         painter.end();
     }
 
     if (size) *size = img.size();
+    const int costKb = qMax(1, static_cast<int>(img.sizeInBytes() / 1024));
     {
         QMutexLocker lock(&m_mutex);
-        m_cache.insert(cacheKey, new QImage(img), 1);
+        m_cache.insert(cacheKey, new QImage(img), costKb);
     }
     return img;
 }

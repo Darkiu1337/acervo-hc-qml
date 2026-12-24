@@ -1,9 +1,11 @@
 #include "AcervoImageProvider.h"
 #include "ImageCacheManager.h"
 
+#include <QCoreApplication>
 #include <QImageReader>
 #include <QMutex>
 #include <QPointer>
+#include <QThread>
 #include <QUrl>
 #include <QUrlQuery>
 #include <QtConcurrent>
@@ -30,6 +32,23 @@ QImage applySplitHalf(const QImage& img, const QString& splitHalf) {
         return img.copy(halfW, 0, img.width() - halfW, img.height());
     }
     return img;
+}
+
+QImage transformDecodedImage(const QImage& img, bool isSprite, int sx, int sy, int sw, int sh,
+                             const QString& split, QString& errOut) {
+    if (img.isNull()) {
+        errOut = QStringLiteral("Erro ao carregar imagem");
+        return {};
+    }
+    if (isSprite && sw > 0 && sh > 0) {
+        if (sx >= 0 && sy >= 0 && sx < img.width() && sy < img.height()) {
+            QImage cropped = img.copy(sx, sy, qMin(sw, img.width() - sx), qMin(sh, img.height() - sy));
+            if (!cropped.isNull()) return cropped;
+        }
+        errOut = QStringLiteral("Recorte de sprite fora dos limites");
+        return {};
+    }
+    return applySplitHalf(img, split);
 }
 
 class AsyncImageResponse : public QQuickImageResponse {
@@ -94,6 +113,28 @@ public:
         auto state = m_state;
         QPointer<ImageCacheManager> cacheGuard(cache);
         const QSize decodeSize = (isSprite || !split.isEmpty()) ? QSize() : requestedSize;
+
+        // Fast-path: memory cache hit handled off the GUI thread (never bouncing full sprite sheets onto GUI thread)
+        const QImage cached = cache->cachedImage(netUrl, decodeSize);
+        if (!cached.isNull()) {
+            auto deliverCached = [state, cached, isSprite, sx, sy, sw, sh, split]() {
+                {
+                    QMutexLocker lock(&state->mutex);
+                    if (state->cancelled || !state->owner) return;
+                }
+                QString err;
+                QImage finalImg = transformDecodedImage(cached, isSprite, sx, sy, sw, sh, split, err);
+                completeShared(state, std::move(finalImg), err);
+            };
+            const bool onGuiThread = QCoreApplication::instance() && QThread::currentThread() == QCoreApplication::instance()->thread();
+            if ((isSprite || !split.isEmpty()) && onGuiThread) {
+                (void)QtConcurrent::run(std::move(deliverCached));
+            } else {
+                deliverCached();
+            }
+            return;
+        }
+
         QMetaObject::invokeMethod(
             cache,
             [cacheGuard, state, netUrl, src, decodeSize, isSprite, sx, sy, sw, sh, split]() {
@@ -105,28 +146,15 @@ public:
                     completeShared(state, QImage(), QStringLiteral("Cache indisponível"));
                     return;
                 }
-                cacheGuard->fetchImage(netUrl, src, [state, isSprite, sx, sy, sw, sh, split](const QImage& img, const QString&) {
+                // Callback runs inside the decode worker thread, keeping sprite img.copy() & applySplitHalf() off main thread
+                cacheGuard->fetchImageOffThread(netUrl, src, [state, isSprite, sx, sy, sw, sh, split](const QImage& img, const QString&) {
                     {
                         QMutexLocker lock(&state->mutex);
                         if (state->cancelled || !state->owner) return;
                     }
-                    if (img.isNull()) {
-                        completeShared(state, QImage(), QStringLiteral("Erro ao carregar imagem"));
-                        return;
-                    }
-                    QImage finalImg;
-                    if (isSprite && sw > 0 && sh > 0) {
-                        if (sx >= 0 && sy >= 0 && sx < img.width() && sy < img.height()) {
-                            finalImg = img.copy(sx, sy, qMin(sw, img.width() - sx), qMin(sh, img.height() - sy));
-                        }
-                        if (finalImg.isNull()) {
-                            completeShared(state, QImage(), QStringLiteral("Recorte de sprite fora dos limites"));
-                            return;
-                        }
-                    } else {
-                        finalImg = applySplitHalf(img, split);
-                    }
-                    completeShared(state, std::move(finalImg), QString());
+                    QString err;
+                    QImage finalImg = transformDecodedImage(img, isSprite, sx, sy, sw, sh, split, err);
+                    completeShared(state, std::move(finalImg), err);
                 }, decodeSize);
             },
             Qt::QueuedConnection);

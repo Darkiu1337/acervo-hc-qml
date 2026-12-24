@@ -63,6 +63,7 @@ Item {
         spacing: 0
 
         TopBar {
+            id: browseTopBar
             Layout.fillWidth: true
             title: view.titleText
             pageKey: view.feedKind
@@ -76,9 +77,12 @@ Item {
             }
 
             // Ranklist period switcher
-            Row {
+            RowLayout {
                 visible: view.feedKind === "ranklist"
-                spacing: 5
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                spacing: browseTopBar.width < 740 ? 4 : 5
+                clip: true
                 Repeater {
                     model: [
                         { tl: 15, label: "Hoje" },
@@ -93,12 +97,17 @@ Item {
                         onClicked: Browse.ranklistTl = modelData.tl
                     }
                 }
+                Item { Layout.fillWidth: true; Layout.minimumWidth: 0 }
             }
 
-            // Favorites mode + slot switcher
-            Row {
+            // Favorites mode + slot switcher (RowLayout so AppSelect shrinks cleanly on narrow/50%-tiling)
+            RowLayout {
                 visible: view.feedKind === "favorites"
-                spacing: 6
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                spacing: browseTopBar.width < 760 ? 4 : 6
+                clip: true
+
                 Repeater {
                     model: [
                         { id: "eh", label: "E-Hentai" },
@@ -115,8 +124,9 @@ Item {
                 AppSelect {
                     visible: Browse.favoriteMode === "eh"
                     compact: true
+                    Layout.fillWidth: true
                     Layout.preferredWidth: 164
-                    Layout.minimumWidth: 96
+                    Layout.minimumWidth: 88
                     Layout.maximumWidth: 180
                     model: ["Todos os slots"].concat(Settings.favoriteNames)
                     currentIndex: Browse.favoriteSlot + 1
@@ -127,12 +137,15 @@ Item {
                     visible: Browse.favoriteMode === "eh"
                     compact: true
                     iconName: "sort"
-                    text: "Ordem"
+                    text: browseTopBar.width < 760 ? "" : "Ordem"
+                    tooltip: "Alternar ordenação dos favoritos"
                     onClicked: {
                         view.favSortToggle = !view.favSortToggle
                         Browse.setFavoriteSortOrder(view.favSortToggle ? "fs_p" : "fs_f")
                     }
                 }
+
+                Item { Layout.fillWidth: true; Layout.minimumWidth: 0 }
             }
 
             // Watched progress quick button
@@ -140,7 +153,10 @@ Item {
                 visible: view.feedKind === "watched"
                 compact: true
                 iconName: "bookmark"
-                text: WatchedProgress.seenCount + " vistos · " + WatchedProgress.bookmarks.length + " marcadores"
+                Layout.maximumWidth: Math.max(120, browseTopBar.width - 340)
+                text: browseTopBar.width < 740
+                      ? (WatchedProgress.seenCount + " · " + WatchedProgress.bookmarks.length)
+                      : (WatchedProgress.seenCount + " vistos · " + WatchedProgress.bookmarks.length + " marcadores")
                 onClicked: view.openWatchedProgress()
             }
         }

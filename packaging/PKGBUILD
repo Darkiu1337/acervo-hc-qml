@@ -1,6 +1,6 @@
 # Maintainer: Darkiu1337 <88014739+Darkiu1337@users.noreply.github.com>
 pkgname=acervo-hc-qml
-pkgver=2.2.2
+pkgver=2.3.0
 pkgrel=1
 pkgdesc="Leitor nativo C++20/Qt6-QML para E-Hentai/ExHentai, Xlecx e nhentai com tema Omarchy ao vivo e upscale neural Vulkan"
 arch=('x86_64')
@@ -21,6 +21,9 @@ makedepends=(
     'ninja'
     'gcc'
     'pkgconf'
+)
+checkdepends=(
+    'ttf-dejavu'
 )
 optdepends=(
     'vulkan-icd-loader: suporte a upscale neural Vulkan (Real-CUGAN / Upscayl)'
@@ -43,7 +46,7 @@ build() {
 
 check() {
     cd "${srcdir}/${pkgname}-${pkgver}"
-    ctest --test-dir build --output-on-failure
+    QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure --no-tests=error
 }
 
 package() {

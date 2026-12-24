@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import "../theme"
 import "ui"
@@ -49,7 +50,7 @@ Item {
         anchors.centerIn: parent
         width: Math.min(parent.width - 48, shell.dialogWidth)
         height: Math.min(parent.height - 64, Math.max(190, Math.min(shell.maxDialogHeight, bodyCol.implicitHeight + 84)))
-        radius: Theme.rLg
+        radius: Theme.panelRadius
         color: Theme.bg
         clip: true
         scale: shell.open ? 1.0 : 0.965
@@ -73,8 +74,8 @@ Item {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 48
                 color: Theme.bgRail
-                topLeftRadius: Theme.rLg - 1
-                topRightRadius: Theme.rLg - 1
+                topLeftRadius: Theme.panelRadius - 1
+                topRightRadius: Theme.panelRadius - 1
 
                 Rectangle {
                     anchors.bottom: parent.bottom
@@ -108,20 +109,37 @@ Item {
                 }
             }
 
-            Flickable {
+            Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                contentWidth: width
-                contentHeight: bodyCol.implicitHeight + 32
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
 
-                ColumnLayout {
-                    id: bodyCol
-                    width: parent.width - 36
-                    x: 18
-                    y: 16
-                    spacing: 12
+                Flickable {
+                    id: dlgFlick
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    anchors.left: parent.left
+                    anchors.right: dlgScroll.left
+                    contentWidth: width
+                    contentHeight: bodyCol.implicitHeight + 32
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: dlgScroll
+
+                    ColumnLayout {
+                        id: bodyCol
+                        width: parent.width - 24
+                        x: 18
+                        y: 16
+                        spacing: 12
+                    }
+                }
+
+                AppScrollBar {
+                    id: dlgScroll
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    anchors.right: parent.right
+                    anchors.rightMargin: 2
                 }
             }
         }

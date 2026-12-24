@@ -31,8 +31,8 @@ DialogShell {
             Layout.fillWidth: true
             spacing: 12
             Rectangle {
-                height: 28
-                width: gpTxt.implicitWidth + 18
+                Layout.preferredHeight: 28
+                Layout.preferredWidth: gpTxt.implicitWidth + 18
                 radius: Theme.rSm
                 color: Theme.bgInput
                 border.width: 1

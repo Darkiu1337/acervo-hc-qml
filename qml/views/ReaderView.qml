@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Controls
 import QtQuick.Layouts
 import "../theme"
 import "../components"
@@ -47,15 +46,15 @@ FocusScope {
     // Compute exact rendered image bounds on screen (for accurate pan clamping AND auto-hiding corner status pill)
     readonly property real basePaintedW: {
         if (Reader.isDoubleColumn && activeSlot && activeSlot.secondPageIndex >= 0) {
-            return Math.min(readerRoot.width, dblImg1.paintedWidth + dblImg2.paintedWidth + Settings.imageSpace)
+            return Math.min(readerViewport.width, dblImg1.paintedWidth + dblImg2.paintedWidth + Settings.imageSpace)
         }
-        return singleImg.paintedWidth > 0 ? singleImg.paintedWidth : readerRoot.width
+        return singleImg.paintedWidth > 0 ? singleImg.paintedWidth : readerViewport.width
     }
     readonly property real basePaintedH: {
         if (Reader.isDoubleColumn && activeSlot && activeSlot.secondPageIndex >= 0) {
             return Math.max(dblImg1.paintedHeight, dblImg2.paintedHeight)
         }
-        return singleImg.paintedHeight > 0 ? singleImg.paintedHeight : readerRoot.height
+        return singleImg.paintedHeight > 0 ? singleImg.paintedHeight : readerViewport.height
     }
 
     readonly property bool statusPillOverlapsImage: {
@@ -65,17 +64,17 @@ FocusScope {
 
         var scaledW = basePaintedW * Reader.zoomScale
         var scaledH = basePaintedH * Reader.zoomScale
-        var cx = readerRoot.width / 2.0 + readerRoot.panX
-        var cy = readerRoot.height / 2.0 + readerRoot.panY
+        var cx = readerViewport.width / 2.0 + readerRoot.panX
+        var cy = readerViewport.height / 2.0 + readerRoot.panY
         var imgRight = cx + scaledW / 2.0
         var imgBottom = cy + scaledH / 2.0
         var imgLeft = cx - scaledW / 2.0
         var imgTop = cy - scaledH / 2.0
 
-        var pillLeft = readerRoot.width - statusPill.width - 18
-        var pillTop = readerRoot.height - statusPill.height - 18
-        var pillRight = readerRoot.width - 10
-        var pillBottom = readerRoot.height - 10
+        var pillLeft = readerViewport.width - statusPill.width - 18
+        var pillTop = readerViewport.height - statusPill.height - 18
+        var pillRight = readerViewport.width - 10
+        var pillBottom = readerViewport.height - 10
 
         return (imgRight > pillLeft && imgLeft < pillRight && imgBottom > pillTop && imgTop < pillBottom)
     }
@@ -228,7 +227,7 @@ FocusScope {
     function resetPanForNewPage() {
         panX = 0
         if (Settings.alignToTopWhenTurnPage && Reader.zoomScale > 1.01) {
-            var maxY = Math.max(0, (basePaintedH * Reader.zoomScale - readerRoot.height) / 2.0)
+            var maxY = Math.max(0, (basePaintedH * Reader.zoomScale - readerViewport.height) / 2.0)
             panY = maxY
         } else {
             panY = 0
@@ -236,8 +235,8 @@ FocusScope {
     }
 
     function clampPan() {
-        var maxX = Math.max(0, (basePaintedW * Reader.zoomScale - readerRoot.width) / 2.0)
-        var maxY = Math.max(0, (basePaintedH * Reader.zoomScale - readerRoot.height) / 2.0)
+        var maxX = Math.max(0, (basePaintedW * Reader.zoomScale - readerViewport.width) / 2.0)
+        var maxY = Math.max(0, (basePaintedH * Reader.zoomScale - readerViewport.height) / 2.0)
         panX = Math.max(-maxX, Math.min(maxX, panX))
         panY = Math.max(-maxY, Math.min(maxY, panY))
     }
@@ -246,8 +245,8 @@ FocusScope {
         var oldScale = Reader.zoomScale
         var newScale = Math.max(1.0, Math.min(4.0, oldScale * deltaFactor))
         if (Math.abs(newScale - oldScale) < 0.001) return
-        var cx = readerRoot.width / 2.0
-        var cy = readerRoot.height / 2.0
+        var cx = readerViewport.width / 2.0
+        var cy = readerViewport.height / 2.0
         var relX = mouseX - cx
         var relY = mouseY - cy
         var ratio = newScale / oldScale
@@ -278,8 +277,8 @@ FocusScope {
         var zoomed = Reader.zoomScale > 1.01
         var arrowPan = Settings.arrowPanWhenZoomed
         var stepFrac = Math.max(4, Math.min(40, Settings.arrowPanStepPercent)) / 100.0
-        var panStepX = Math.max(24, Math.round(readerRoot.width * stepFrac))
-        var panStepY = Math.max(24, Math.round(readerRoot.height * stepFrac))
+        var panStepX = Math.max(24, Math.round(readerViewport.width * stepFrac))
+        var panStepY = Math.max(24, Math.round(readerViewport.height * stepFrac))
 
         if (event.key === Qt.Key_Escape) {
             if (drawerOpen) drawerOpen = false
@@ -339,6 +338,16 @@ FocusScope {
         anchors.fill: parent
         color: Theme.bgDeep
     }
+
+    Item {
+        id: readerViewport
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.left: parent.left
+        anchors.right: settingsDrawer.left
+        clip: true
+        onWidthChanged: if (Reader.active && Reader.zoomScale > 1.0) readerRoot.clampPan()
+        onHeightChanged: if (Reader.active && Reader.zoomScale > 1.0) readerRoot.clampPan()
 
     // MODE 1 & 2: SINGLE PAGE / FIT-WIDTH / DOUBLE COLUMN
     Item {
@@ -646,6 +655,7 @@ FocusScope {
         spacing: Settings.imageSpace
         cacheBuffer: 1200
         boundsBehavior: Flickable.StopAtBounds
+        pixelAligned: true
         clip: true
 
         delegate: Item {
@@ -704,6 +714,7 @@ FocusScope {
         spacing: Settings.imageSpace
         cacheBuffer: 1000
         boundsBehavior: Flickable.StopAtBounds
+        pixelAligned: true
         clip: true
 
         delegate: Item {
@@ -788,7 +799,7 @@ FocusScope {
             anchors.fill: parent; anchors.margins: 12; spacing: 6
             RowLayout {
                 Layout.fillWidth: true
-                Text { text: ExternalViewer.stage; color: Theme.fgBright; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
+                Text { text: ExternalViewer.stage; color: Theme.fgBright; font.family: Theme.fontSans; font.pixelSize: 12; Layout.fillWidth: true; elide: Text.ElideRight }
                 AppButton { compact: true; variant: "ghost"; iconName: "close"; onClicked: ExternalViewer.cancel() }
             }
             Rectangle {
@@ -802,14 +813,16 @@ FocusScope {
         }
     }
 
-    // TOP HUD (smooth fade)
+    // TOP HUD (smooth fade, responsive compact breakpoints below 860px)
     Rectangle {
         id: topHud
+        readonly property bool narrow: width < 860
         anchors.top: parent.top; anchors.left: parent.left; anchors.right: parent.right
         height: 54
         opacity: readerRoot.hudVisible ? 1.0 : 0.0
         visible: opacity > 0.01
         color: Theme.bgRail
+        clip: true
         z: 20
 
         Behavior on opacity { NumberAnimation { duration: 130; easing.type: Easing.OutCubic } }
@@ -817,20 +830,28 @@ FocusScope {
         Rectangle { anchors.bottom: parent.bottom; anchors.left: parent.left; anchors.right: parent.right; height: 1; color: Theme.borderNormal }
 
         RowLayout {
-            anchors.fill: parent; anchors.leftMargin: 14; anchors.rightMargin: 14; spacing: 8
+            anchors.fill: parent
+            anchors.leftMargin: topHud.narrow ? 10 : 14
+            anchors.rightMargin: topHud.narrow ? 10 : 14
+            spacing: topHud.narrow ? 5 : 8
 
-            AppButton { compact: true; variant: "secondary"; iconName: "arrow-left"; text: "Voltar"; onClicked: Reader.close() }
+            AppButton {
+                compact: true; variant: "secondary"; iconName: "arrow-left"
+                text: topHud.narrow ? "" : "Voltar"
+                tooltip: "Fechar leitor (Esc)"
+                onClicked: Reader.close()
+            }
 
             Text {
                 text: Reader.title
-                color: Theme.fgBright; font.pixelSize: 13; font.weight: Font.Medium
-                elide: Text.ElideRight; Layout.fillWidth: true; Layout.minimumWidth: 40
+                color: Theme.fgBright; font.family: Theme.fontSans; font.pixelSize: 13; font.weight: Font.Medium
+                elide: Text.ElideRight; Layout.fillWidth: true; Layout.minimumWidth: 32
             }
 
             AppSelect {
                 compact: true
-                Layout.preferredWidth: topHud.width < 920 ? 140 : 184
-                Layout.minimumWidth: 110
+                Layout.preferredWidth: topHud.narrow ? 124 : (topHud.width < 1020 ? 150 : 184)
+                Layout.minimumWidth: 96
                 model: [
                     Theme.tr("reader.singleLtr"), Theme.tr("reader.singleRtl"),
                     Theme.tr("reader.fitWidthLtr"), Theme.tr("reader.fitWidthRtl"),
@@ -841,18 +862,40 @@ FocusScope {
                 onActivated: function(idx) { Reader.setReadDirection(idx) }
             }
 
-            AppButton { compact: true; text: "Dividir Largas"; active: Settings.splitWidePages; visible: !Reader.isDoubleColumn; onClicked: Reader.toggleSplitWidePages() }
-            AppButton { compact: true; text: "Capa"; active: Settings.displayFirstPageAlone; visible: Reader.isDoubleColumn; onClicked: Reader.toggleFirstPageAlone() }
-            AppButton { compact: true; iconName: Reader.autoModeActive ? "pause" : "play"; text: "Auto"; active: Reader.autoModeActive; onClicked: Reader.toggleAutoMode() }
-            AppButton { compact: true; iconName: "sparkles"; text: Reader.neuralEffectiveEnabled ? "Vulkan ON" : "Vulkan"; active: Reader.neuralEffectiveEnabled; onClicked: Reader.toggleGalleryNeuralUpscale() }
+            AppButton {
+                compact: true
+                text: topHud.narrow ? "Dividir" : "Dividir Largas"
+                tooltip: "Dividir páginas largas automaticamente"
+                active: Settings.splitWidePages
+                visible: !Reader.isDoubleColumn
+                onClicked: Reader.toggleSplitWidePages()
+            }
+            AppButton { compact: true; text: "Capa"; tooltip: "Isolar primeira página"; active: Settings.displayFirstPageAlone; visible: Reader.isDoubleColumn; onClicked: Reader.toggleFirstPageAlone() }
+            AppButton {
+                compact: true
+                iconName: Reader.autoModeActive ? "pause" : "play"
+                text: topHud.narrow ? "" : "Auto"
+                tooltip: "Avanço automático"
+                active: Reader.autoModeActive
+                onClicked: Reader.toggleAutoMode()
+            }
+            AppButton {
+                compact: true
+                iconName: "sparkles"
+                text: topHud.narrow ? "" : (Reader.neuralEffectiveEnabled ? "Vulkan ON" : "Vulkan")
+                tooltip: Reader.neuralEffectiveEnabled ? "Upscale Neural Vulkan: ON (U)" : "Upscale Neural Vulkan: OFF (U)"
+                active: Reader.neuralEffectiveEnabled
+                onClicked: Reader.toggleGalleryNeuralUpscale()
+            }
             AppButton {
                 compact: true
                 iconName: readerRoot.isFullscreen ? "minimize" : "maximize"
+                tooltip: readerRoot.isFullscreen ? "Sair da tela cheia (F11)" : "Tela cheia (F11)"
                 active: readerRoot.isFullscreen
                 onClicked: readerRoot.toggleFullscreenRequested()
             }
-            AppButton { compact: true; iconName: "external"; onClicked: Reader.openCurrentInExternalViewer() }
-            AppButton { compact: true; iconName: "sliders"; active: readerRoot.drawerOpen; onClicked: readerRoot.drawerOpen = !readerRoot.drawerOpen }
+            AppButton { compact: true; iconName: "external"; tooltip: "Abrir no visualizador externo"; onClicked: Reader.openCurrentInExternalViewer() }
+            AppButton { compact: true; iconName: "sliders"; tooltip: "Ajustes do leitor"; active: readerRoot.drawerOpen; onClicked: readerRoot.drawerOpen = !readerRoot.drawerOpen }
         }
     }
 
@@ -881,6 +924,7 @@ FocusScope {
                 layoutDirection: Reader.isRtl ? Qt.RightToLeft : Qt.LeftToRight
                 model: readerRoot.hudVisible && Settings.showThumbnails ? Reader.thumbnails : null
                 spacing: 6; clip: true
+                pixelAligned: true
                 cacheBuffer: 420
 
                 delegate: Rectangle {
@@ -932,7 +976,7 @@ FocusScope {
 
         ColumnLayout {
             anchors.fill: parent; anchors.margins: 14; spacing: 10
-            Text { text: "Ir para página (1–" + Reader.totalPages + ")"; color: Theme.fgBright; font.pixelSize: 12; font.weight: Font.DemiBold }
+            Text { text: "Ir para página (1–" + Reader.totalPages + ")"; color: Theme.fgBright; font.family: Theme.fontSans; font.pixelSize: 12; font.weight: Font.DemiBold }
             RowLayout {
                 Layout.fillWidth: true; spacing: 8
                 AppInput {
@@ -950,7 +994,10 @@ FocusScope {
         }
     }
 
+    } // end readerViewport
+
     ReaderSettingsDrawer {
+        id: settingsDrawer
         anchors.top: parent.top; anchors.bottom: parent.bottom; anchors.right: parent.right
         open: readerRoot.drawerOpen
         onClosed: { readerRoot.drawerOpen = false; readerRoot.forceActiveFocus() }

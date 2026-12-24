@@ -71,6 +71,7 @@ Item {
         ColumnLayout {
             anchors.fill: parent
             spacing: 0
+            clip: true
             z: 1
 
             // Poster Cover Area (strict 2:3 proportion fills all height above fixed footer)
@@ -125,45 +126,62 @@ Item {
                     }
                 }
 
-                // Top-left: Category pill + Favorite heart
-                Row {
+                // Unified non-colliding top badge bar (Category + Favorite | Language + Downloaded + Pages)
+                RowLayout {
                     anchors.top: parent.top
                     anchors.left: parent.left
+                    anchors.right: parent.right
                     anchors.margins: 7
-                    spacing: 5
+                    spacing: 4
+                    clip: true
 
                     Rectangle {
                         visible: card.categoryText.length > 0
-                        height: 20
-                        width: catRow.implicitWidth + 12
+                        Layout.preferredHeight: 20
+                        Layout.minimumWidth: 28
+                        Layout.preferredWidth: Math.min(Math.ceil(catLbl.implicitWidth) + 22, Math.max(28, coverBox.width - 14 - rightBadges.implicitWidth - (card.isFavorite ? 24 : 0) - 8))
+                        Layout.maximumWidth: Math.max(28, coverBox.width - 14 - rightBadges.implicitWidth - (card.isFavorite ? 24 : 0) - 8)
                         radius: Theme.rXs
                         color: Qt.rgba(0.05, 0.05, 0.05, 0.84)
                         border.width: 1
                         border.color: Qt.rgba(card.categoryTint.r, card.categoryTint.g, card.categoryTint.b, 0.55)
+                        clip: true
 
-                        Row {
-                            id: catRow
-                            anchors.centerIn: parent
-                            spacing: 5
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 5
+                            anchors.rightMargin: 5
+                            spacing: 4
+
                             Rectangle {
-                                width: 6; height: 6; radius: 3
+                                id: catDot
+                                Layout.preferredWidth: 6
+                                Layout.preferredHeight: 6
+                                radius: 3
                                 color: card.categoryTint
-                                anchors.verticalCenter: parent.verticalCenter
+                                Layout.alignment: Qt.AlignVCenter
                             }
                             Text {
+                                id: catLbl
                                 text: card.categoryText
                                 color: "#f5f2ec"
                                 font.family: Theme.fontSans
                                 font.pixelSize: 10
                                 font.weight: Font.DemiBold
-                                anchors.verticalCenter: parent.verticalCenter
+                                elide: Text.ElideRight
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
                             }
                         }
                     }
 
                     Rectangle {
                         visible: card.isFavorite
-                        width: 20; height: 20; radius: Theme.rXs
+                        Layout.preferredWidth: 20
+                        Layout.minimumWidth: 20
+                        Layout.maximumWidth: 20
+                        Layout.preferredHeight: 20
+                        radius: Theme.rXs
                         color: Qt.rgba(0.05, 0.05, 0.05, 0.84)
                         AppIcon {
                             anchors.centerIn: parent
@@ -172,82 +190,89 @@ Item {
                             color: card.favoriteTagIndex >= 0 ? Theme.favColor(card.favoriteTagIndex) : Theme.red
                         }
                     }
-                }
 
-                // Top-right: Language + Downloaded + Pages
-                Row {
-                    anchors.top: parent.top
-                    anchors.right: parent.right
-                    anchors.margins: 7
-                    spacing: 4
+                    Item { Layout.fillWidth: true; Layout.minimumWidth: 0 }
 
-                    Rectangle {
-                        visible: card.languageText.length > 0
-                        height: 20
-                        width: langLbl.implicitWidth + 10
-                        radius: Theme.rXs
-                        color: Qt.rgba(0.05, 0.05, 0.05, 0.84)
-                        border.width: 1
-                        border.color: Qt.rgba(1, 1, 1, 0.14)
-                        Text {
-                            id: langLbl
-                            anchors.centerIn: parent
-                            text: card.languageText.substring(0, 2).toUpperCase()
-                            color: Theme.accent
-                            font.family: Theme.fontMono
-                            font.pixelSize: 10
-                            font.weight: Font.Bold
+                    Row {
+                        id: rightBadges
+                        spacing: 4
+                        Layout.alignment: Qt.AlignVCenter
+                        Layout.minimumWidth: implicitWidth
+                        Layout.preferredWidth: implicitWidth
+
+                        Rectangle {
+                            visible: card.languageText.length > 0
+                            height: 20
+                            width: langLbl.implicitWidth + 10
+                            radius: Theme.rXs
+                            color: Qt.rgba(0.05, 0.05, 0.05, 0.84)
+                            border.width: 1
+                            border.color: Qt.rgba(1, 1, 1, 0.14)
+                            Text {
+                                id: langLbl
+                                anchors.centerIn: parent
+                                text: card.languageText.substring(0, 2).toUpperCase()
+                                color: Theme.accent
+                                font.family: Theme.fontMono
+                                font.pixelSize: 10
+                                font.weight: Font.Bold
+                            }
                         }
-                    }
 
-                    Rectangle {
-                        visible: card.isDownloaded
-                        width: 20; height: 20; radius: Theme.rXs
-                        color: Qt.rgba(0.05, 0.05, 0.05, 0.84)
-                        AppIcon { anchors.centerIn: parent; name: "download"; size: 11; color: Theme.green }
-                    }
+                        Rectangle {
+                            visible: card.isDownloaded
+                            width: 20; height: 20; radius: Theme.rXs
+                            color: Qt.rgba(0.05, 0.05, 0.05, 0.84)
+                            AppIcon { anchors.centerIn: parent; name: "download"; size: 11; color: Theme.green }
+                        }
 
-                    Rectangle {
-                        visible: card.pages > 0
-                        height: 20
-                        width: pgLbl.implicitWidth + 10
-                        radius: Theme.rXs
-                        color: Qt.rgba(0.05, 0.05, 0.05, 0.84)
-                        border.width: 1
-                        border.color: Qt.rgba(1, 1, 1, 0.14)
-                        Text {
-                            id: pgLbl
-                            anchors.centerIn: parent
-                            text: card.pages + "p"
-                            color: "#f5f2ec"
-                            font.family: Theme.fontMono
-                            font.pixelSize: 10
+                        Rectangle {
+                            visible: card.pages > 0
+                            height: 20
+                            width: pgLbl.implicitWidth + 10
+                            radius: Theme.rXs
+                            color: Qt.rgba(0.05, 0.05, 0.05, 0.84)
+                            border.width: 1
+                            border.color: Qt.rgba(1, 1, 1, 0.14)
+                            Text {
+                                id: pgLbl
+                                anchors.centerIn: parent
+                                text: card.pages + "p"
+                                color: "#f5f2ec"
+                                font.family: Theme.fontMono
+                                font.pixelSize: 10
+                            }
                         }
                     }
                 }
 
                 // Hover Quick Action Row (smooth fade-in, zero abrupt pop)
                 Row {
+                    id: quickActionsRow
+                    readonly property bool compactActions: coverBox.width < 155
                     opacity: card.hovered ? 1.0 : 0.0
                     visible: opacity > 0.01
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
-                    anchors.margins: 8
-                    spacing: 6
+                    anchors.leftMargin: 6
+                    anchors.rightMargin: 6
+                    anchors.bottomMargin: 8
+                    spacing: compactActions ? 4 : 6
                     z: 4
                     Behavior on opacity { NumberAnimation { duration: 110; easing.type: Easing.OutCubic } }
 
                     Rectangle {
                         height: 26
-                        width: readPillRow.implicitWidth + 14
+                        width: quickActionsRow.compactActions ? 26 : (readPillRow.implicitWidth + 14)
                         radius: Theme.rSm
                         color: readPillMa.containsMouse ? Theme.accentHover : Theme.accent
                         Row {
                             id: readPillRow
                             anchors.centerIn: parent
-                            spacing: 4
+                            spacing: quickActionsRow.compactActions ? 0 : 4
                             AppIcon { name: "play"; size: 11; color: Theme.accentFg; anchors.verticalCenter: parent.verticalCenter }
                             Text {
+                                visible: !quickActionsRow.compactActions
                                 text: card.progress > 0 ? ("P" + (card.progress + 1)) : "Abrir"
                                 color: Theme.accentFg
                                 font.family: Theme.fontSans
@@ -307,6 +332,7 @@ Item {
                 Layout.topMargin: 8
                 Layout.bottomMargin: 9
                 spacing: 6
+                clip: true
 
                 Text {
                     text: card.titleText
@@ -320,6 +346,7 @@ Item {
                     wrapMode: Text.Wrap
                     lineHeight: 1.25
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 0
                     Layout.preferredHeight: 32
                     verticalAlignment: Text.AlignTop
                 }
@@ -327,8 +354,10 @@ Item {
                 // Rating + Uploader / Favorites
                 RowLayout {
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 0
                     Layout.preferredHeight: 16
                     spacing: 6
+                    clip: true
 
                     RatingStars {
                         visible: card.ratingValue > 0
@@ -353,8 +382,6 @@ Item {
                         font.pixelSize: 10
                     }
 
-                    Item { Layout.fillWidth: true }
-
                     Text {
                         visible: card.uploaderText.length > 0
                         text: card.uploaderText
@@ -362,7 +389,9 @@ Item {
                         font.family: Theme.fontSans
                         font.pixelSize: 10
                         elide: Text.ElideRight
-                        Layout.maximumWidth: 92
+                        horizontalAlignment: Text.AlignRight
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                     }
                 }
 

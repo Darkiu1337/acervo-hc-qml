@@ -38,10 +38,12 @@ Rectangle {
 
     implicitWidth: 240
     implicitHeight: compact ? 30 : 34
-    radius: Theme.rSm
-    color: Theme.bgInput
+    radius: Theme.controlRadius
+    color: Theme.surfaceRecessed
     border.width: 1
-    border.color: input.activeFocus ? Theme.accent : (hoverMa.containsMouse ? Theme.borderStrong : Theme.borderNormal)
+    border.color: input.activeFocus ? Theme.accent : (hoverMa.containsMouse ? Theme.borderStrong : Theme.borderSubtle)
+
+    Behavior on border.color { ColorAnimation { duration: 100; easing.type: Easing.OutCubic } }
 
     MouseArea {
         id: hoverMa
@@ -175,7 +177,7 @@ Rectangle {
             Layout.preferredWidth: 18
             Layout.preferredHeight: 18
             radius: Theme.rFull
-            color: clrMa.containsMouse ? Theme.hoverFill : "transparent"
+            color: clrMa.containsMouse ? Theme.surfaceHover : Qt.rgba(Theme.fg.r, Theme.fg.g, Theme.fg.b, 0)
 
             AppIcon { anchors.centerIn: parent; name: "close"; size: 11; color: Theme.fgMuted }
             MouseArea {

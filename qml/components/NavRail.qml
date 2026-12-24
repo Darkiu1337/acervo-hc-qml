@@ -41,8 +41,9 @@ Rectangle {
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 42
-            radius: Theme.rSm
-            color: brandMa.containsMouse ? Theme.hoverFill : "transparent"
+            radius: Theme.controlRadius
+            color: brandMa.containsMouse ? Theme.surfaceHover : Qt.rgba(Theme.fg.r, Theme.fg.g, Theme.fg.b, 0)
+            Behavior on color { ColorAnimation { duration: 100; easing.type: Easing.OutCubic } }
 
             RowLayout {
                 anchors.fill: parent
@@ -173,10 +174,14 @@ Rectangle {
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 34
-            radius: Theme.rSm
-            color: Settings.ehSite === "EX" ? Theme.accentSubtle : (siteMa.containsMouse ? Theme.hoverFill : Theme.bgCard)
+            radius: Theme.controlRadius
+            color: Settings.ehSite === "EX"
+                   ? (siteMa.containsMouse ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.22) : Theme.accentSubtle)
+                   : (siteMa.pressed ? Theme.surfaceElevatedPressed : (siteMa.containsMouse ? Theme.surfaceElevatedHover : Theme.surfaceElevated))
             border.width: 1
-            border.color: Settings.ehSite === "EX" ? Theme.accentBorder : Theme.borderSubtle
+            border.color: Settings.ehSite === "EX" ? Theme.accentBorder : (siteMa.containsMouse ? Theme.borderStrong : Theme.borderSubtle)
+            Behavior on color { ColorAnimation { duration: 100; easing.type: Easing.OutCubic } }
+            Behavior on border.color { ColorAnimation { duration: 100; easing.type: Easing.OutCubic } }
 
             RowLayout {
                 anchors.fill: parent
@@ -185,7 +190,9 @@ Rectangle {
                 spacing: 8
 
                 Rectangle {
-                    width: 8; height: 8; radius: 4
+                    Layout.preferredWidth: 8
+                    Layout.preferredHeight: 8
+                    radius: 4
                     color: Settings.ehSite === "EX" ? Theme.accent : Theme.green
                     Layout.alignment: Qt.AlignVCenter
                 }
@@ -245,16 +252,22 @@ Rectangle {
 
         Layout.fillWidth: true
         Layout.preferredHeight: 36
-        radius: Theme.rSm
-        color: active ? Theme.activeFill : (ma.containsMouse ? Theme.hoverFill : "transparent")
+        radius: Theme.controlRadius
+        color: active
+               ? Theme.ghostPressed
+               : (ma.containsMouse ? Theme.surfaceHover : Qt.rgba(Theme.fg.r, Theme.fg.g, Theme.fg.b, 0))
+        border.width: active ? 1 : 0
+        border.color: Theme.borderSubtle
+        Behavior on color { ColorAnimation { duration: 100; easing.type: Easing.OutCubic } }
 
-        // Crisp left active accent pill
+        // Crisp inset left active accent pill
         Rectangle {
             visible: active
             anchors.left: parent.left
+            anchors.leftMargin: 2
             anchors.verticalCenter: parent.verticalCenter
             width: 3
-            height: 18
+            height: 16
             radius: 2
             color: Theme.accent
         }

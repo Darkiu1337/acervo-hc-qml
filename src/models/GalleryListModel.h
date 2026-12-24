@@ -2,6 +2,7 @@
 
 #include "GalleryTypes.h"
 #include <QAbstractListModel>
+#include <QHash>
 
 namespace acervo {
 
@@ -65,7 +66,10 @@ signals:
     void countChanged();
 
 private:
+    void rebuildIndex();
+
     QList<Gallery> m_items;
+    QHash<qint64, int> m_gidToRow;
 };
 
 } // namespace acervo

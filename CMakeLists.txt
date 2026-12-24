@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(acervo-hc VERSION 2.2.2 LANGUAGES CXX)
+project(acervo-hc VERSION 2.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -144,15 +144,12 @@ target_link_libraries(acervo_core PUBLIC
     PkgConfig::ZLIB
 )
 
-qt_add_executable(acervo-hc
-    src/main.cpp
-)
-
 set_source_files_properties(qml/theme/Theme.qml PROPERTIES
     QT_QML_SINGLETON_TYPE TRUE
 )
 
-qt_add_qml_module(acervo-hc
+qt_add_qml_module(acervo_qml
+    STATIC
     URI AcervoHC
     VERSION 2.0
     RESOURCE_PREFIX /
@@ -167,6 +164,7 @@ qt_add_qml_module(acervo-hc
         qml/components/ui/AppSelect.qml
         qml/components/ui/AppSpinBox.qml
         qml/components/ui/AppSlider.qml
+        qml/components/ui/AppScrollBar.qml
         qml/components/NavRail.qml
         qml/components/TopBar.qml
         qml/components/GalleryCardGrid.qml
@@ -203,8 +201,12 @@ qt_add_qml_module(acervo-hc
         assets/icon/nhentai.svg
         built_in_blocked_user.json
 )
+target_link_libraries(acervo_qml PUBLIC acervo_core)
 
-target_link_libraries(acervo-hc PRIVATE acervo_core)
+qt_add_executable(acervo-hc
+    src/main.cpp
+)
+target_link_libraries(acervo-hc PRIVATE acervo_qml acervo_qmlplugin)
 
 install(TARGETS acervo-hc RUNTIME DESTINATION bin)
 install(FILES packaging/app.acervo.hc.desktop DESTINATION share/applications)
@@ -218,4 +220,11 @@ if(ACERVO_BUILD_TESTS AND Qt6Test_FOUND)
     target_link_libraries(acervo_tests PRIVATE acervo_core Qt6::Test)
     add_test(NAME acervo_unit_tests COMMAND acervo_tests)
     set_tests_properties(acervo_unit_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+    add_executable(acervo_qml_smoke_test
+        tests/test_qml_smoke.cpp
+    )
+    target_link_libraries(acervo_qml_smoke_test PRIVATE acervo_qml acervo_qmlplugin Qt6::Test)
+    add_test(NAME acervo_qml_smoke_test COMMAND acervo_qml_smoke_test)
+    set_tests_properties(acervo_qml_smoke_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Layouts
 import "../theme"
 import "ui"
 
@@ -54,24 +53,30 @@ Rectangle {
         onTriggered: root.checkLoadMore()
     }
 
-    // Responsive Poster GridView
+    // Responsive Poster GridView with dedicated non-overlapping scrollbar gutter
     GridView {
         id: gridView
-        anchors.fill: parent
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.left: parent.left
+        anchors.right: gridScroll.left
         anchors.leftMargin: 12
-        anchors.rightMargin: 12
+        anchors.rightMargin: 0
         topMargin: 10
         bottomMargin: 20
         visible: !root.isList
         model: root.isList ? null : root.model
         clip: true
+        pixelAligned: true
         cacheBuffer: 1000
         boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: gridScroll
 
         readonly property int targetColWidth: root.isDetailedGrid ? 216 : 192
+        readonly property int maxFittingCols: Math.max(1, Math.floor(Math.max(164, width) / 164))
         readonly property int cols: Settings.gridColumnCount > 0
-                                    ? Settings.gridColumnCount
-                                    : Math.max(2, Math.floor(Math.max(360, width) / targetColWidth))
+                                    ? Math.min(Settings.gridColumnCount, maxFittingCols)
+                                    : Math.max(1, Math.floor(Math.max(164, width) / targetColWidth))
         cellWidth: Math.floor(width / cols)
         // Strict 2:3 cover height + exact footer height + margins
         cellHeight: Math.floor((cellWidth - 12) * 1.42) + (root.isDetailedGrid ? 116 : 88)
@@ -103,13 +108,6 @@ Rectangle {
             onToggleAlreadyReadRequested: Browse.toggleAlreadyRead(model.rawMap)
         }
 
-        ScrollBar.vertical: ScrollBar {
-            policy: ScrollBar.AsNeeded
-            width: 8
-            contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Theme.borderNormal }
-            background: Rectangle { color: "transparent" }
-        }
-
         onContentYChanged: {
             if (!root.loading && contentHeight > 0 && (contentY + height) > (contentHeight - cellHeight * 2.2)) {
                 root.loadMore()
@@ -120,17 +118,31 @@ Rectangle {
         onHeightChanged: loadMoreDebounce.restart()
     }
 
-    // Dense ListView
+    AppScrollBar {
+        id: gridScroll
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.right: parent.right
+        anchors.rightMargin: 2
+        policy: root.isList ? ScrollBar.AlwaysOff : ScrollBar.AsNeeded
+    }
+
+    // Dense ListView with dedicated non-overlapping scrollbar gutter
     ListView {
         id: listView
-        anchors.fill: parent
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.left: parent.left
+        anchors.right: listScroll.left
         topMargin: 8
         bottomMargin: 20
         visible: root.isList
         model: root.isList ? root.model : null
         clip: true
+        pixelAligned: true
         cacheBuffer: 900
         boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: listScroll
 
         delegate: GalleryCardList {
             width: listView.width
@@ -156,13 +168,6 @@ Rectangle {
             onContextMenuRequested: function(x, y) { root.contextMenuRequested(model.rawMap, x, y) }
         }
 
-        ScrollBar.vertical: ScrollBar {
-            policy: ScrollBar.AsNeeded
-            width: 8
-            contentItem: Rectangle { implicitWidth: 6; radius: 3; color: Theme.borderNormal }
-            background: Rectangle { color: "transparent" }
-        }
-
         onContentYChanged: {
             if (!root.loading && contentHeight > 0 && (contentY + height) > (contentHeight - 500)) {
                 root.loadMore()
@@ -171,6 +176,15 @@ Rectangle {
         }
         onContentHeightChanged: loadMoreDebounce.restart()
         onHeightChanged: loadMoreDebounce.restart()
+    }
+
+    AppScrollBar {
+        id: listScroll
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.right: parent.right
+        anchors.rightMargin: 2
+        policy: root.isList ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff
     }
 
     Timer {
@@ -195,10 +209,11 @@ Rectangle {
     // Subtle return-to-top button
     AppButton {
         visible: (root.isList ? listView.contentY : gridView.contentY) > 650
-        anchors.right: parent.right
+        anchors.right: root.isList ? listScroll.left : gridScroll.left
         anchors.bottom: parent.bottom
-        anchors.margins: 18
+        anchors.margins: 16
         iconName: "arrow-up"
+        tooltip: "Voltar ao topo"
         variant: "secondary"
         onClicked: root.scrollToTop()
     }

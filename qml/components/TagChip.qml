@@ -12,9 +12,11 @@ Rectangle {
     signal rightClicked(real gx, real gy)
 
     readonly property color tint: Theme.nsColor(ns)
+    readonly property int extraChromeWidth: 12 + (chip.ns.length > 0 ? 9 : 0) + (chip.voteStatus !== 0 ? 12 : 0)
     implicitHeight: 22
-    implicitWidth: Math.min(260, row.implicitWidth + 12)
+    implicitWidth: Math.min(260, tagLbl.implicitWidth + extraChromeWidth)
     radius: Theme.rXs
+    clip: true
     color: selected ? Theme.accentSubtle : (ma.containsMouse && clickable ? Theme.hoverFill : Qt.rgba(tint.r, tint.g, tint.b, Theme.isDark ? 0.13 : 0.10))
     border.width: 1
     border.color: selected ? Theme.accent : Qt.rgba(tint.r, tint.g, tint.b, ma.containsMouse ? 0.55 : 0.28)
@@ -32,6 +34,8 @@ Rectangle {
         }
 
         Text {
+            id: tagLbl
+            width: Math.min(implicitWidth, Math.max(16, chip.width - chip.extraChromeWidth))
             text: chip.label
             color: chip.selected ? Theme.accent : Theme.fg
             font.family: Theme.fontSans

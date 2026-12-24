@@ -35,6 +35,7 @@
 
 #include <QCryptographicHash>
 #include <QDir>
+#include <QFont>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QQmlApplicationEngine>
@@ -100,6 +101,8 @@ int main(int argc, char* argv[]) {
     Logger::instance().init(true, false);
 
     const QString cliGalleryUrl = parseGalleryArg(app.arguments());
+    const QString lookShotPath = qEnvironmentVariable("OMARCHY_LOOK_SCREENSHOT");
+    const bool isLookCapture = !lookShotPath.isEmpty();
 
     // Single-instance IPC inside a private owner-only directory (isolated per dataDir)
     const QString ipcHash = QString::fromLatin1(
@@ -113,11 +116,13 @@ int main(int argc, char* argv[]) {
     QDir().mkpath(ipcDir);
     const QString ipcSocketPath = QDir(ipcDir).filePath(QStringLiteral("ipc.") + ipcHash + QStringLiteral(".sock"));
     SingleInstance singleInstance(ipcSocketPath);
-    if (singleInstance.sendToExisting(cliGalleryUrl.isEmpty() ? QStringLiteral("ACTIVATE") : (QStringLiteral("OPEN:") + cliGalleryUrl))) {
-        return 0;
-    }
-    if (!singleInstance.listen()) {
-        ACERVO_LOG_WARN("ipc", QStringLiteral("Failed to listen on single-instance socket: %1").arg(ipcSocketPath));
+    if (!isLookCapture) {
+        if (singleInstance.sendToExisting(cliGalleryUrl.isEmpty() ? QStringLiteral("ACTIVATE") : (QStringLiteral("OPEN:") + cliGalleryUrl))) {
+            return 0;
+        }
+        if (!singleInstance.listen()) {
+            ACERVO_LOG_WARN("ipc", QStringLiteral("Failed to listen on single-instance socket: %1").arg(ipcSocketPath));
+        }
     }
 
     // Core services
@@ -133,6 +138,12 @@ int main(int argc, char* argv[]) {
     settings.load();
 
     OmarchyTheme omarchyTheme;
+    {
+        QFont uiFont(omarchyTheme.uiFont());
+        uiFont.setStyleStrategy(QFont::PreferAntialias);
+        uiFont.setHintingPreference(QFont::PreferNoHinting);
+        app.setFont(uiFont);
+    }
     I18n i18n;
     SecurityManager security(&settings);
 
@@ -277,24 +288,53 @@ int main(int argc, char* argv[]) {
             if (security.isLocked()) pendingLockedUrl = cliGalleryUrl;
             else appController.openGalleryUrl(cliGalleryUrl);
         }
-        if (cookieJar.isEhLoggedIn()) {
+        if (!isLookCapture && cookieJar.isEhLoggedIn()) {
             appController.fetchEhProfileAndLimit();
         }
-        blockRules.refreshBuiltInBlockedUsers();
-        tagTranslation.autoEnsureDatabase();
-        neuralUpscale.refreshGpus();
-        imageCache.pruneDiskCacheAsync();
-        if (!security.isLocked()) appController.checkClipboard();
+        if (!isLookCapture) {
+            blockRules.refreshBuiltInBlockedUsers();
+            tagTranslation.autoEnsureDatabase();
+            neuralUpscale.refreshGpus();
+            imageCache.pruneDiskCacheAsync();
+            if (!security.isLocked()) appController.checkClipboard();
+        }
     });
+
+    // Offscreen screenshot harness (OMARCHY_LOOK_SCREENSHOT / OMARCHY_LOOK_SIZE / OMARCHY_LOOK_DELAY_MS)
+    if (isLookCapture) {
+        auto* window = engine.rootObjects().isEmpty()
+                           ? nullptr
+                           : qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+        const QStringList sz = qEnvironmentVariable("OMARCHY_LOOK_SIZE").split(QLatin1Char('x'));
+        if (window && sz.size() == 2) {
+            const int w = sz[0].toInt();
+            const int h = sz[1].toInt();
+            if (w > 0 && h > 0) {
+                window->setVisibility(QWindow::Windowed);
+                window->resize(w, h);
+            }
+        }
+        const int delayMs = qEnvironmentVariableIsSet("OMARCHY_LOOK_DELAY_MS")
+                                ? qMax(100, qEnvironmentVariableIntValue("OMARCHY_LOOK_DELAY_MS"))
+                                : 1500;
+        QTimer::singleShot(delayMs, &app, [window, lookShotPath]() {
+            if (window) {
+                window->grabWindow().save(lookShotPath);
+            }
+            QCoreApplication::quit();
+        });
+    }
 
     QObject::connect(&app, &QGuiApplication::applicationStateChanged, &app, [&](Qt::ApplicationState state) {
         const bool active = (state == Qt::ApplicationActive);
         security.setWindowActive(active);
-        if (active && !security.isLocked()) appController.checkClipboard();
+        if (active && !isLookCapture && !security.isLocked()) appController.checkClipboard();
     });
 
     const int rc = app.exec();
-    settings.flushPending();
+    if (!isLookCapture) {
+        settings.flushPending();
+    }
     neuralUpscale.cancelAllJobs();
     neuralUpscale.clearDiskCache();
     // Ensure detached QtConcurrent jobs finish before stack-allocated services & DB are destroyed

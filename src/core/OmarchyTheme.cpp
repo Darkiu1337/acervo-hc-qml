@@ -3,13 +3,63 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFontDatabase>
+#include <QGuiApplication>
 #include <QHash>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QRegularExpression>
+#include <QStandardPaths>
 #include <QTextStream>
+#include <algorithm>
+#include <cmath>
 
 namespace acervo {
 
+namespace {
+
+double luminance(const QColor& c) {
+    auto linear = [](double v) {
+        return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * linear(c.redF()) + 0.7152 * linear(c.greenF()) + 0.0722 * linear(c.blueF());
+}
+
+QColor blend(const QColor& a, const QColor& b, double t) {
+    const double clamped = std::clamp(t, 0.0, 1.0);
+    const double u = 1.0 - clamped;
+    return QColor::fromRgbF(
+        static_cast<float>(a.redF() * u + b.redF() * clamped),
+        static_cast<float>(a.greenF() * u + b.greenF() * clamped),
+        static_cast<float>(a.blueF() * u + b.blueF() * clamped),
+        static_cast<float>(a.alphaF() * u + b.alphaF() * clamped));
+}
+
+QColor withAlpha(const QColor& c, double a) {
+    QColor out = c;
+    out.setAlphaF(static_cast<float>(std::clamp(a, 0.0, 1.0)));
+    return out;
+}
+
+} // namespace
+
 OmarchyTheme::OmarchyTheme(QObject* parent) : QObject(parent) {
+    const QStringList installed = QFontDatabase::families();
+    auto pickFont = [&](std::initializer_list<const char*> prefs, const QString& fallback) {
+        for (const char* name : prefs) {
+            const QString s = QString::fromLatin1(name);
+            if (installed.contains(s, Qt::CaseInsensitive)) {
+                return s;
+            }
+        }
+        return fallback;
+    };
+    m_uiFont = pickFont({"Adwaita Sans", "Inter", "Segoe UI Variable", "Open Sans", "Noto Sans"},
+                        QGuiApplication::font().family());
+    m_monoFont = pickFont({"JetBrainsMono Nerd Font", "JetBrains Mono", "Adwaita Mono",
+                           "Maple Mono NF CN", "DejaVu Sans Mono"},
+                          QStringLiteral("monospace"));
+
     m_debounceTimer.setSingleShot(true);
     m_debounceTimer.setInterval(120);
     connect(&m_debounceTimer, &QTimer::timeout, this, &OmarchyTheme::reload);
@@ -21,8 +71,89 @@ OmarchyTheme::OmarchyTheme(QObject* parent) : QObject(parent) {
         m_debounceTimer.start();
     });
 
+    // Live Hyprland window rounding sync (disabled gracefully when offscreen or no Hyprland)
+    const bool offscreen = qEnvironmentVariable("QT_QPA_PLATFORM") == QLatin1String("offscreen");
+    const bool hyprland = !offscreen && !qEnvironmentVariableIsEmpty("HYPRLAND_INSTANCE_SIGNATURE");
+    m_hyprctl = hyprland ? QStandardPaths::findExecutable(QStringLiteral("hyprctl")) : QString();
+
+    m_roundingTimeout.setSingleShot(true);
+    m_roundingTimeout.setInterval(500);
+    connect(&m_roundingTimeout, &QTimer::timeout, &m_roundingProcess, &QProcess::kill);
+    connect(&m_roundingProcess, &QProcess::errorOccurred, this, [this]() { m_roundingTimeout.stop(); });
+    connect(&m_roundingProcess, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+        m_roundingTimeout.stop();
+        const auto value = QJsonDocument::fromJson(m_roundingProcess.readAllStandardOutput()).object().value(QStringLiteral("int"));
+        if (code == 0 && status == QProcess::NormalExit && value.isDouble() && value.toInt(-1) >= 0
+            && value.toInt() != m_radius) {
+            m_radius = value.toInt();
+            emit changed();
+        }
+        if (m_roundingAgain) {
+            m_roundingAgain = false;
+            refreshRounding();
+        }
+    });
+
+    const QString eventsPath = hyprland
+        ? (qEnvironmentVariable("XDG_RUNTIME_DIR") + QStringLiteral("/hypr/")
+           + qEnvironmentVariable("HYPRLAND_INSTANCE_SIGNATURE") + QStringLiteral("/.socket2.sock"))
+        : QString();
+
+    connect(&m_events, &QLocalSocket::readyRead, this, [this]() {
+        while (m_events.canReadLine()) {
+            if (m_events.readLine().startsWith("configreloaded>>")) {
+                refreshRounding();
+            }
+        }
+    });
+    connect(&m_events, &QLocalSocket::connected, this, [this]() {
+        m_reconnect.setInterval(1000);
+        refreshRounding();
+    });
+    m_reconnect.setSingleShot(true);
+    m_reconnect.setInterval(1000);
+    connect(&m_events, &QLocalSocket::disconnected, &m_reconnect, qOverload<>(&QTimer::start));
+    connect(&m_events, &QLocalSocket::errorOccurred, &m_reconnect, qOverload<>(&QTimer::start));
+    connect(&m_reconnect, &QTimer::timeout, this, [this, eventsPath]() {
+        m_reconnect.setInterval(std::min(m_reconnect.interval() * 2, 60000));
+        m_events.abort();
+        m_events.connectToServer(eventsPath, QIODevice::ReadOnly);
+    });
+    if (!eventsPath.isEmpty()) {
+        m_events.connectToServer(eventsPath, QIODevice::ReadOnly);
+    }
+
+    refreshRounding();
     reload();
     setupWatcher();
+}
+
+OmarchyTheme::~OmarchyTheme() {
+    m_events.disconnect();
+    m_events.abort();
+    m_roundingProcess.disconnect();
+    if (m_roundingProcess.state() != QProcess::NotRunning) {
+        m_roundingProcess.kill();
+        m_roundingProcess.waitForFinished(1000);
+    }
+}
+
+void OmarchyTheme::refreshRounding() {
+    if (m_hyprctl.isEmpty()) return;
+    if (m_roundingProcess.state() != QProcess::NotRunning) {
+        m_roundingAgain = true;
+        return;
+    }
+    m_roundingProcess.start(m_hyprctl, {QStringLiteral("-j"), QStringLiteral("getoption"), QStringLiteral("decoration:rounding")});
+    m_roundingTimeout.start();
+}
+
+int OmarchyTheme::controlRadius() const {
+    return std::clamp(m_radius > 0 ? m_radius : 6, 4, 8);
+}
+
+int OmarchyTheme::panelRadius() const {
+    return std::clamp(m_radius > 0 ? m_radius + 2 : 10, 6, 14);
 }
 
 void OmarchyTheme::setThemeMode(const QString& mode) {
@@ -34,6 +165,7 @@ void OmarchyTheme::setThemeMode(const QString& mode) {
 void OmarchyTheme::setCustomAccent(const QString& hex) {
     if (m_customAccent == hex) return;
     m_customAccent = hex;
+    recomputeDerivedColors();
     emit changed();
 }
 
@@ -113,13 +245,38 @@ void OmarchyTheme::applyBuiltInLight() {
     m_brown = QColor(QStringLiteral("#704e2d"));
 }
 
+void OmarchyTheme::recomputeDerivedColors() {
+    const bool light = !m_isDark;
+    const QColor effAccent = accent();
+
+    m_accentForeground = luminance(effAccent) > 0.179 ? QColor(QStringLiteral("#0a0a0c")) : QColor(QStringLiteral("#ffffff"));
+    m_dangerForeground = luminance(m_red) > 0.179 ? QColor(QStringLiteral("#0a0a0c")) : QColor(QStringLiteral("#ffffff"));
+
+    m_surface = light ? blend(m_background, QColor(QStringLiteral("#ffffff")), 0.45)
+                      : blend(m_background, m_foreground, 0.045);
+    m_surfaceElevated = light ? blend(m_background, QColor(QStringLiteral("#ffffff")), 0.72)
+                              : blend(m_background, m_foreground, 0.085);
+    m_surfaceElevatedHover = blend(m_surfaceElevated, m_foreground, light ? 0.07 : 0.09);
+    m_surfaceElevatedPressed = blend(m_surfaceElevated, m_foreground, light ? 0.12 : 0.15);
+    m_surfaceRecessed = light ? blend(m_background, m_foreground, 0.06)
+                              : blend(m_background, QColor(QStringLiteral("#000000")), 0.42);
+    m_surfaceHover = withAlpha(m_foreground, light ? 0.07 : 0.09);
+    m_ghostPressed = withAlpha(m_foreground, light ? 0.12 : 0.15);
+    m_surfaceHighlight = light ? withAlpha(QColor(QStringLiteral("#ffffff")), 0.70)
+                               : withAlpha(QColor(QStringLiteral("#ffffff")), 0.07);
+    m_borderSubtle = withAlpha(m_foreground, light ? 0.12 : 0.11);
+    m_borderStrong = withAlpha(m_foreground, light ? 0.24 : 0.22);
+    m_textSecondary = withAlpha(m_foreground, light ? 0.74 : 0.72);
+    m_textMuted = withAlpha(m_foreground, light ? 0.50 : 0.48);
+}
+
 bool OmarchyTheme::loadFromToml(const QString& path) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
         return false;
     }
 
-    static const QRegularExpression kvRe(QStringLiteral(R"re(^\s*([A-Za-z0-9_-]+)\s*=\s*"([^"]*)"\s*(?:#.*)?$)re"));
+    static const QRegularExpression kvRe(QStringLiteral(R"re(^\s*([A-Za-z0-9_-]+)\s*=\s*["']([^"']*)["']\s*(?:#.*)?$)re"));
     QHash<QString, QString> map;
     QTextStream in(&file);
     while (!in.atEnd()) {
@@ -144,7 +301,10 @@ bool OmarchyTheme::loadFromToml(const QString& path) {
         return fallback;
     };
 
-    const QString mode = map.value(QStringLiteral("mode"));
+    QString mode = map.value(QStringLiteral("mode"), map.value(QStringLiteral("theme_type")));
+    if (mode.isEmpty() && QFileInfo::exists(QFileInfo(path).absolutePath() + QStringLiteral("/light.mode"))) {
+        mode = QStringLiteral("light");
+    }
     m_background = readColor(QStringLiteral("background"), m_background);
     if (mode == QLatin1String("light")) {
         m_isDark = false;
@@ -180,16 +340,16 @@ bool OmarchyTheme::loadFromToml(const QString& path) {
     m_brightForeground = readColor(QStringLiteral("bright_foreground"), m_isDark ? QColor(QStringLiteral("#ffffff")) : QColor(QStringLiteral("#000000")));
 
     m_accent = readColor(QStringLiteral("accent"), m_accent);
-    m_selection = readColor(QStringLiteral("selection"), m_lighterBackground);
-    m_muted = readColor(QStringLiteral("muted"), m_darkForeground);
+    m_selection = readColor(QStringLiteral("selection"), readColor(QStringLiteral("selection_background"), m_lighterBackground));
+    m_muted = readColor(QStringLiteral("muted"), readColor(QStringLiteral("color8"), m_darkForeground));
 
-    m_red = readColor(QStringLiteral("red"), m_red);
-    m_yellow = readColor(QStringLiteral("yellow"), m_yellow);
-    m_orange = readColor(QStringLiteral("orange"), m_orange);
-    m_green = readColor(QStringLiteral("green"), m_green);
-    m_cyan = readColor(QStringLiteral("cyan"), m_cyan);
-    m_blue = readColor(QStringLiteral("blue"), m_blue);
-    m_magenta = readColor(QStringLiteral("magenta"), m_magenta);
+    m_red = readColor(QStringLiteral("red"), readColor(QStringLiteral("color1"), m_red));
+    m_yellow = readColor(QStringLiteral("yellow"), readColor(QStringLiteral("color3"), m_yellow));
+    m_orange = readColor(QStringLiteral("orange"), m_yellow);
+    m_green = readColor(QStringLiteral("green"), readColor(QStringLiteral("color2"), m_green));
+    m_cyan = readColor(QStringLiteral("cyan"), readColor(QStringLiteral("color6"), m_cyan));
+    m_blue = readColor(QStringLiteral("blue"), readColor(QStringLiteral("color4"), m_blue));
+    m_magenta = readColor(QStringLiteral("magenta"), readColor(QStringLiteral("color5"), m_magenta));
     m_brown = readColor(QStringLiteral("brown"), m_brown);
 
     return true;
@@ -220,6 +380,7 @@ void OmarchyTheme::reload() {
         }
         setupWatcher();
     }
+    recomputeDerivedColors();
     emit changed();
 }
 

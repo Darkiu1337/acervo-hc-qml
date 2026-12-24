@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import "../../theme"
 
+// Tactile Rune-style pill toggle switch.
 Item {
     id: root
     property string text: ""
@@ -28,13 +29,14 @@ Item {
                 color: Theme.fgBright
                 font.family: Theme.fontSans
                 font.pixelSize: 13
+                font.weight: Font.Medium
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
             }
             Text {
                 visible: root.description.length > 0
                 text: root.description
-                color: Theme.fgMuted
+                color: Theme.textMuted
                 font.family: Theme.fontSans
                 font.pixelSize: 11
                 wrapMode: Text.WordWrap
@@ -42,25 +44,31 @@ Item {
             }
         }
 
-        // Smooth pill switch
+        // Centered 14x14 thumb (y: 3) inside 36x20 opaque track with hover border response
         Rectangle {
-            Layout.preferredWidth: 38
+            Layout.preferredWidth: 36
             Layout.preferredHeight: 20
             Layout.alignment: Qt.AlignVCenter
             radius: 10
-            color: root.checked ? Theme.accent : Theme.bgInput
+            color: root.checked ? Theme.accent : Theme.surfaceElevated
             border.width: 1
-            border.color: root.checked ? Theme.accent : Theme.borderStrong
+            border.color: {
+                if (root.checked) return Theme.accent
+                return toggleMa.containsMouse ? Theme.fg : Theme.borderStrong
+            }
 
             Behavior on color { ColorAnimation { duration: 120 } }
+            Behavior on border.color { ColorAnimation { duration: 100 } }
 
             Rectangle {
                 width: 14
                 height: 14
                 radius: 7
-                y: 2
-                x: root.checked ? parent.width - width - 3 : 3
-                color: root.checked ? Theme.accentFg : Theme.fgMuted
+                y: 3
+                x: root.checked ? 19 : 3
+                color: root.checked ? Theme.accentForeground : Theme.fg
+                border.width: root.checked ? 0 : 1
+                border.color: Qt.rgba(0, 0, 0, 0.18)
 
                 Behavior on x { NumberAnimation { duration: 120; easing.type: Easing.OutCubic } }
             }
@@ -68,7 +76,9 @@ Item {
     }
 
     MouseArea {
+        id: toggleMa
         anchors.fill: parent
+        hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
         onClicked: {
             var next = !root.checked
