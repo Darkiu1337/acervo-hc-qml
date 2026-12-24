@@ -34,7 +34,7 @@ jobs:
           VERSION: ${{ github.ref_name }}
         run: |
           VERSION="${VERSION#v}"
-          export QMAKE="${Qt6_DIR}/bin/qmake6"
+          export QMAKE="${QT_ROOT_DIR:+${QT_ROOT_DIR}/bin/qmake6}"
           chmod +x scripts/build-appimage.sh
           VERSION="$VERSION" ./scripts/build-appimage.sh
 
