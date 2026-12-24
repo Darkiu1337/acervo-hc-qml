@@ -1,104 +1,68 @@
 <div align="center">
 
-<img src="assets/icon/acervo-hc_512.png" alt="Acervo H&C" width="96" />
+<img src="assets/icon/acervo-hc_512.png" alt="Acervo H&C" width="72" />
 
-# Acervo H&C (QML — Native C++20 / Qt6 Quick)
+# Acervo H&C
 
-**Hentai & Comics no mesmo acervo — reescrito nativamente para Linux.**  
-Leitor leve e rápido em **C++20 + Qt6 Quick (QML)** para **E-Hentai / ExHentai**, **Xlecx** e **nhentai**, com integração ao vivo ao tema do **Omarchy**, upscale neural via Vulkan sob demanda e interface em português do Brasil.
+**Fast, native Linux reader for E-Hentai/ExHentai, Xlecx, and nhentai — C++20, Qt 6 Quick, and Vulkan neural upscaling.**
+
+[![CI](https://img.shields.io/github/actions/workflow/status/Darkiu1337/acervo-hc-qml/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/Darkiu1337/acervo-hc-qml/actions)
+[![Stack](https://img.shields.io/badge/stack-C%2B%2B20%20%C2%B7%20Qt%206%20%C2%B7%20Vulkan-c8323c?style=flat-square)](#install)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-6e7681?style=flat-square)](LICENSE)
+
+[Features](#features) · [Install](#install) · [Shortcuts](#shortcuts)
 
 </div>
 
----
+<p align="center">
+  <img src="docs/screenshot.png" alt="Acervo H&C gallery view" width="100%" />
+</p>
 
-## 📦 Download & Instalação
+## Features
 
-### Arch Linux / Omarchy (recomendado — nativo, ~9 MB)
+| Area | Highlights |
+|---|---|
+| **3 Unified Sources** | **E-Hentai / ExHentai** (multi-tab search, tag autocomplete, favorites, watched, torrents, Archive Bot), **Xlecx** (filters & session login), and **nhentai** (API v2, `#id` lookup, cross-search). |
+| **Native Reader** | 9 reading modes (single, fit-width, double-column with cover isolation, vertical webtoon, horizontal strip), wide-page splitting, cursor-anchored zoom, auto-mode, and docked settings drawer. |
+| **Vulkan Upscaling** | On-demand neural upscaling with 6 models (**Real-CUGAN SE/Pro**, **ModernSpanimation**, **AnimeJaNai**, **HFA2k**, **Real-ESRGAN AnimeVideo**) and quick per-gallery toggle (`U`). |
+| **Performance** | Compiled Qt 6 Quick UI (`qmlcachegen`), off-thread image decoding & sprite cropping, SQLite WAL storage, and 256 MB LRU cache. |
+| **Library & Sync** | 3-way read tracking with perceptual cover hashing, Google Drive sync (`appDataFolder` OAuth PKCE), single-instance CLI (`-g <url>`), privacy blur, and password lock. |
+| **Themes** | Dark/light themes with live system palette support, compact/detailed grid and list layouts, and collapsible navigation rail. |
 
-Instale usando o [`packaging/PKGBUILD`](packaging/PKGBUILD) (ou direto do Release):
+## Install
 
-```bash
-makepkg -si -p packaging/PKGBUILD
+```sh
+git clone https://github.com/Darkiu1337/acervo-hc-qml.git
+cd acervo-hc-qml
+./install.sh
 ```
 
-Ou compile e instale em `~/.local` sem `sudo`:
+Or use the **Arch package** ([`packaging/PKGBUILD`](packaging/PKGBUILD)) or download an **AppImage** from [Releases](https://github.com/Darkiu1337/acervo-hc-qml/releases/latest).
 
-```bash
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j$(nproc)
-cmake --install build --prefix ~/.local
-```
+<details>
+<summary><b>Dependencies & options</b></summary>
 
-### Outras distros Linux (AppImage)
+- **Arch Linux:** `sudo pacman -S --needed base-devel cmake ninja pkgconf qt6-base qt6-declarative qt6-svg qt6-imageformats qt6-wayland sqlite libarchive zlib`
+- **Optional runtime:** `vulkan-icd-loader` (neural upscaling), `nomacs` / `imv` (external viewer)
 
-Baixe o `.AppImage` mais recente em **[Releases](https://github.com/Darkiu1337/acervo-hc-qml/releases/latest)**:
+| Command | Effect |
+|---|---|
+| `./install.sh --prefix <dir>` | Install to a custom prefix (default: `~/.local`, or `$PREFIX`) |
+| `./install.sh --uninstall` | Remove installed files |
+| `./bin/build && ./bin/test -V` | Build and run unit + QML smoke tests |
+| `./scripts/build-appimage.sh` | Build a portable AppImage locally |
 
-```bash
-chmod +x AcervoHC-QML-*.AppImage
-./AcervoHC-QML-*.AppImage
-```
+</details>
 
----
+## Shortcuts
 
-## ✨ Destaques da Reescrita Nativa
+| Key | Action | Key | Action |
+|---|---|---|---|
+| `Ctrl+F` / `Ctrl+T` | Search / new search tab | `F5` / `Ctrl+R` | Refresh feed |
+| `Arrows` | Turn page or pan when zoomed | `Ctrl+Arrows` | Force page turn while zoomed |
+| `Ctrl+Scroll` / `+` `-` / `0` | Zoom / reset | `Space` / `M` / `U` | HUD / solo cover / Vulkan upscale |
+| `G` / `F11` / `Esc` | Jump to page / fullscreen / back | `Ctrl+,` | Settings |
 
-- **⚡ Performance real no Linux**: binário único nativo (~9.5 MB) com QML compilado AOT (`qmlcachegen`), GPU scene graph nativo (Wayland/OpenGL/Vulkan RHI), SQLite WAL direto e decodificação de imagens 100% assíncrona fora da thread de UI (`QQuickAsyncImageProvider` + LRU 256 MB).
-- **🎨 Estilo Omarchy ao vivo**: observa `~/.local/state/omarchy/current/theme/colors.toml` e `theme.generation` em tempo real — troca de tema no Omarchy atualiza o app instantaneamente (com modos *Obsidian* e *Paper* embutidos como fallback).
-- **🗂️ Layout desktop-first**: navegação em rail recolhível, grade de capas ocupando 100% da tela ao explorar (com alternância rápida entre Grade Compacta, Grade Detalhada e Lista) e painel inspetor de detalhes redimensionável à direita (`Esc` fecha e devolve largura total).
-- **🌐 3 Fontes Unificadas**:
-  - **E-Hentai / ExHentai**: Início, Busca multi-abas com autocompletar de tags, Popular e Ranking com filtro local, Favoritos (10 slots + notas + ordenação), Acompanhados (progresso, vistos e marcadores), Detalhes (avaliação, comentários, votos, versões, torrents, arquivos/H@H, Archive Bot), Domain Fronting e Proxy.
-  - **Xlecx (`xlecx.one`)**: 5 listagens, 13 categorias, catálogo de tags, filtros `/f/` incluir/excluir, filtro automático de vídeos e login/cookies de sessão.
-  - **nhentai (API v2)**: busca, ordenação (*Recentes / Popular Hoje / Semana / Geral*), chips de idioma, salto direto por `#código`, relacionados e busca cruzada no E-Hentai.
-- **📖 Leitor Nativo**:
-  - 9 modos de leitura (Página Única LTR/RTL, Ajustar Largura LTR/RTL, Duas Colunas LTR/RTL com capa isolada e spreads automáticos, Rolagem Vertical Webtoon, Faixa Horizontal LTR/RTL).
-  - **Divisão de páginas largas** (*Split Wide Pages*), **zoom ancorado no cursor** (`Ctrl` + roda do mouse), zoom contínuo preservado entre páginas, alinhamento ao topo ao virar página, leitura automática, tira de miniaturas, zonas de clique e envio para visualizador externo (`nomacs`, `imv`, `qView`, `gwenview`, etc.).
-- **🪄 Upscale Neural via Vulkan (6 modelos)**: **Real-CUGAN SE**, **Real-CUGAN Pro**, **ModernSpanimation V2 (SPAN 2×)**, **AnimeJaNai V3 Sharp (2×)**, **HFA2k Multi-JPG (2×)** e **Real-ESRGAN AnimeVideo v3**, com gerenciador de download automático, detecção de GPUs Vulkan, fila priorizada pelo foco e toggle rápido por galeria (`U`).
-- **✅ Já Lidos 3-vias & Compatibilidade de Dados**: deduplicação cross-provider multi-sinal + hash perceptual 128-bit de capas; lê diretamente o banco SQLite existente em `~/.local/share/app.acervo.hc/db.sqlite` (importando de forma não-destrutiva dados legados de `acervo_hc.gs`).
-- **☁️ Google Drive Sync (`appDataFolder`)**: OAuth 2.0 PKCE + servidor loopback local, backup gzip e merge determinístico por categoria.
-- **🖥️ Integração Desktop**: instância única via IPC local (`acervo-hc -g "<url>"` foca a janela aberta e abre a galeria), detecção de links no clipboard, bloqueio por senha e desfoque de privacidade.
+## License
 
----
-
-## 🛠️ Compilar Localmente (Arch / Omarchy / Linux)
-
-Dependências: `cmake`, `ninja`, `gcc` (C++20), `qt6-base`, `qt6-declarative`, `qt6-svg`, `sqlite`, `libarchive`, `zlib`.
-
-```bash
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j$(nproc)
-
-# Executar testes unitários
-ctest --test-dir build --output-on-failure
-
-# Executar o app
-./build/acervo-hc
-
-# Abrir uma galeria direto via CLI (ou enviar à instância já aberta)
-./build/acervo-hc -g "https://e-hentai.org/g/1234567/abcdef1234/"
-./build/acervo-hc --gallery="https://nhentai.net/g/699178/"
-```
-
-### Gerar AppImage localmente
-
-```bash
-./scripts/build-appimage.sh
-```
-
-### Instalar no sistema / App Launcher (Omarchy)
-
-```bash
-cmake --install build --prefix ~/.local
-```
-
----
-
-## ⌨️ Atalhos Principais
-
-- **Navegação**: `Ctrl+F` (busca), `Ctrl+T` (nova aba de busca), `F5` / `Ctrl+R` (atualizar), `Ctrl+,` (configurações), `F11` (tela cheia), `Esc` (fechar detalhes/diálogo).
-- **Leitor**: `←`/`→` (virar página ou mover com zoom), `Ctrl`/`Alt` + `←`/`→` (forçar troca de página com zoom), `↑`/`↓` (mover com zoom), `Ctrl` + scroll (zoom no cursor), `+`/`-`/`0` (zoom), `Space` (HUD), `M` (capa isolada), `U` (upscale neural Vulkan), `G` (ir para página), `Esc` (sair do leitor).
-
----
-
-## 📄 Licença
-
-Distribuído sob a **Apache License 2.0** — veja [LICENSE](LICENSE).
+Apache-2.0 — see [LICENSE](LICENSE).
