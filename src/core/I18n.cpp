@@ -118,6 +118,8 @@ void I18n::loadCatalogs() {
 
     // Settings sections
     add("settings.appearance", "Aparência e Omarchy", "Appearance & Omarchy");
+    add("settings.font", "Fonte da Interface", "Interface Font");
+    add("settings.fontSystemDefault", "Padrão do sistema (%1)", "System default (%1)");
     add("settings.reader", "Leitor", "Reader");
     add("settings.shortcuts", "Atalhos e Zonas", "Shortcuts & Tap Zones");
     add("settings.upscale", "Upscale Neural (Vulkan)", "Neural Upscale (Vulkan)");

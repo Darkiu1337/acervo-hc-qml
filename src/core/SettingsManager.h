@@ -17,6 +17,7 @@ class SettingsManager : public QObject {
     // Appearance & Style
     Q_PROPERTY(QString themeMode READ themeMode WRITE setThemeMode NOTIFY themeChanged)
     Q_PROPERTY(QString customAccent READ customAccent WRITE setCustomAccent NOTIFY themeChanged)
+    Q_PROPERTY(QString fontFamily READ fontFamily WRITE setFontFamily NOTIFY styleSettingsChanged)
     Q_PROPERTY(QString locale READ locale WRITE setLocale NOTIFY localeChanged)
     Q_PROPERTY(QString listMode READ listMode WRITE setListMode NOTIFY listModeChanged)
     Q_PROPERTY(QVariantMap pageListModes READ pageListModes NOTIFY listModeChanged)
@@ -137,6 +138,8 @@ public:
     void setThemeMode(const QString& v);
     QString customAccent() const { return m_customAccent; }
     void setCustomAccent(const QString& v);
+    QString fontFamily() const { return m_fontFamily; }
+    void setFontFamily(const QString& v);
     QString locale() const { return m_locale; }
     void setLocale(const QString& v);
     QString listMode() const { return m_listMode; }
@@ -309,6 +312,7 @@ public:
 signals:
     void changed();
     void themeChanged();
+    void styleSettingsChanged();
     void localeChanged();
     void listModeChanged();
     void navExpandedChanged();
@@ -341,6 +345,7 @@ private:
 
     QString m_themeMode = QStringLiteral("dark");
     QString m_customAccent;
+    QString m_fontFamily;
     QString m_locale = QStringLiteral("pt-BR");
     QString m_listMode = QStringLiteral("gridCompact"); // gridCompact, gridDetailed, listCompact, listDetailed
     QHash<QString, QString> m_pageListModes;

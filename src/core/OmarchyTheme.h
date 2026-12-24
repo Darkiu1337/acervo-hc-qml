@@ -6,6 +6,7 @@
 #include <QObject>
 #include <QProcess>
 #include <QString>
+#include <QStringList>
 #include <QTimer>
 
 namespace acervo {
@@ -17,8 +18,11 @@ class OmarchyTheme : public QObject {
     Q_PROPERTY(bool isDark READ isDark NOTIFY changed)
     Q_PROPERTY(QString customAccent READ customAccent WRITE setCustomAccent NOTIFY changed)
 
-    Q_PROPERTY(QString uiFont READ uiFont CONSTANT)
-    Q_PROPERTY(QString monoFont READ monoFont CONSTANT)
+    Q_PROPERTY(QString fontFamily READ fontFamily WRITE setFontFamily NOTIFY changed)
+    Q_PROPERTY(QString systemFont READ systemFont NOTIFY changed)
+    Q_PROPERTY(QStringList availableFonts READ availableFonts NOTIFY changed)
+    Q_PROPERTY(QString uiFont READ uiFont NOTIFY changed)
+    Q_PROPERTY(QString monoFont READ monoFont NOTIFY changed)
     Q_PROPERTY(int radius READ radius NOTIFY changed)
     Q_PROPERTY(int controlRadius READ controlRadius NOTIFY changed)
     Q_PROPERTY(int panelRadius READ panelRadius NOTIFY changed)
@@ -75,6 +79,10 @@ public:
     QString themeName() const { return m_themeName; }
     bool isDark() const { return m_isDark; }
 
+    QString fontFamily() const { return m_fontFamily; }
+    void setFontFamily(const QString& family);
+    QString systemFont() const { return m_systemFont; }
+    QStringList availableFonts() const { return m_availableFonts; }
     QString uiFont() const { return m_uiFont; }
     QString monoFont() const { return m_monoFont; }
     int radius() const { return m_radius; }
@@ -129,6 +137,7 @@ signals:
 
 private:
     void setupWatcher();
+    void resolveFonts();
     void applyBuiltInDark();
     void applyBuiltInLight();
     bool loadFromToml(const QString& path);
@@ -138,8 +147,11 @@ private:
     QFileSystemWatcher m_watcher;
     QTimer m_debounceTimer;
 
+    QString m_fontFamily;
+    QString m_systemFont;
     QString m_uiFont;
     QString m_monoFont;
+    QStringList m_availableFonts;
 
     QString m_hyprctl;
     int m_radius = 0;

@@ -179,6 +179,23 @@ Rectangle {
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 16
+                            Text { text: Theme.tr("settings.font"); color: Theme.fgBright; font.family: Theme.fontSans; font.pixelSize: 13; Layout.fillWidth: true; Layout.minimumWidth: 0; wrapMode: Text.WordWrap }
+                            AppSelect {
+                                Layout.preferredWidth: Math.min(220, Math.max(120, contentPane.width * 0.42))
+                                Layout.minimumWidth: 100
+                                model: [Theme.tr("settings.fontSystemDefault").arg(Omarchy.systemFont)].concat(Omarchy.availableFonts)
+                                currentIndex: {
+                                    if (!Settings.fontFamily) return 0
+                                    var idx = Omarchy.availableFonts.indexOf(Settings.fontFamily)
+                                    return idx >= 0 ? idx + 1 : 0
+                                }
+                                onActivated: function(i) { Settings.fontFamily = (i === 0 ? "" : Omarchy.availableFonts[i - 1]) }
+                            }
+                        }
+                        Divider {}
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 16
                             Text { text: "Visualização padrão das galerias"; color: Theme.fgBright; font.family: Theme.fontSans; font.pixelSize: 13; Layout.fillWidth: true; Layout.minimumWidth: 0; wrapMode: Text.WordWrap }
                             AppSelect {
                                 Layout.preferredWidth: Math.min(220, Math.max(120, contentPane.width * 0.42))

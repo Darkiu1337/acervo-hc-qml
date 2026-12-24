@@ -138,12 +138,24 @@ int main(int argc, char* argv[]) {
     settings.load();
 
     OmarchyTheme omarchyTheme;
-    {
-        QFont uiFont(omarchyTheme.uiFont());
+    omarchyTheme.setFontFamily(settings.fontFamily());
+    auto applyAppFont = [&]() {
+        const QString family = omarchyTheme.uiFont();
+        if (app.font().family() == family
+            && app.font().styleStrategy() == QFont::PreferAntialias
+            && app.font().hintingPreference() == QFont::PreferNoHinting) {
+            return;
+        }
+        QFont uiFont(family);
         uiFont.setStyleStrategy(QFont::PreferAntialias);
         uiFont.setHintingPreference(QFont::PreferNoHinting);
         app.setFont(uiFont);
-    }
+    };
+    applyAppFont();
+    QObject::connect(&settings, &SettingsManager::styleSettingsChanged, &app, [&]() {
+        omarchyTheme.setFontFamily(settings.fontFamily());
+    });
+    QObject::connect(&omarchyTheme, &OmarchyTheme::changed, &app, applyAppFont);
     I18n i18n;
     SecurityManager security(&settings);
 

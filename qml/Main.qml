@@ -15,6 +15,7 @@ ApplicationWindow {
     minimumHeight: 580
     title: "Acervo H&C"
     color: Theme.bgCanvas
+    font.family: Theme.fontSans
 
     // Full dark Fusion palette matching live Omarchy theme (eliminates any raw light widgets/flashes)
     palette {

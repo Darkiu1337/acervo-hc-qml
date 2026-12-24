@@ -107,6 +107,7 @@ void SettingsManager::load() {
         const auto o = readJson(QStringLiteral("styleSetting"));
         if (o.contains(QStringLiteral("qtThemeMode"))) m_themeMode = o.value(QStringLiteral("qtThemeMode")).toString(m_themeMode);
         if (o.contains(QStringLiteral("qtCustomAccent"))) m_customAccent = o.value(QStringLiteral("qtCustomAccent")).toString();
+        if (o.contains(QStringLiteral("qtFontFamily"))) m_fontFamily = o.value(QStringLiteral("qtFontFamily")).toString();
         if (o.contains(QStringLiteral("qtListMode"))) m_listMode = o.value(QStringLiteral("qtListMode")).toString(m_listMode);
         if (o.contains(QStringLiteral("qtGridColumnCount"))) m_gridColumnCount = o.value(QStringLiteral("qtGridColumnCount")).toInt(0);
         if (o.contains(QStringLiteral("qtNavExpanded"))) m_navExpanded = o.value(QStringLiteral("qtNavExpanded")).toBool(false);
@@ -274,6 +275,7 @@ void SettingsManager::load() {
 
     emit changed();
     emit themeChanged();
+    emit styleSettingsChanged();
     emit localeChanged();
     emit listModeChanged();
     emit navExpandedChanged();
@@ -303,6 +305,7 @@ void SettingsManager::saveStyle() {
     QJsonObject o = readJson(QStringLiteral("styleSetting"));
     o[QStringLiteral("qtThemeMode")] = m_themeMode;
     o[QStringLiteral("qtCustomAccent")] = m_customAccent;
+    o[QStringLiteral("qtFontFamily")] = m_fontFamily;
     o[QStringLiteral("qtListMode")] = m_listMode;
     o[QStringLiteral("qtGridColumnCount")] = m_gridColumnCount;
     o[QStringLiteral("qtNavExpanded")] = m_navExpanded;
@@ -491,6 +494,7 @@ void SettingsManager::setGalleryNeuralMode(qint64 gid, const QString& mode) {
 
 IMPL_SETTER(ThemeMode, m_themeMode, const QString&, kDirtyStyle, themeChanged)
 IMPL_SETTER(CustomAccent, m_customAccent, const QString&, kDirtyStyle, themeChanged)
+IMPL_SETTER(FontFamily, m_fontFamily, const QString&, kDirtyStyle, styleSettingsChanged)
 IMPL_SETTER(Locale, m_locale, const QString&, kDirtyPref, localeChanged)
 IMPL_SETTER(ListMode, m_listMode, const QString&, kDirtyStyle, listModeChanged)
 IMPL_SETTER(GridColumnCount, m_gridColumnCount, int, kDirtyStyle, listModeChanged)

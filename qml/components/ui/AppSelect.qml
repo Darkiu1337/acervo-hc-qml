@@ -84,6 +84,7 @@ Item {
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
         enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 100; easing.type: Easing.OutCubic } }
         exit: Transition { NumberAnimation { property: "opacity"; from: 1; to: 0; duration: 80; easing.type: Easing.OutCubic } }
+        onOpened: list.positionViewAtIndex(sel.currentIndex, ListView.Contain)
 
         background: Rectangle {
             color: Theme.surfaceElevated
